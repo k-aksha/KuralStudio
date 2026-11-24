@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.DS_Store
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/binaries/tts-engine-*
+!src-tauri/binaries/.gitkeep
+sidecar/.venv/
+release/*.dmg
+*.log
+.env
+.env.*

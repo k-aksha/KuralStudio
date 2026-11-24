@@ -1,0 +1,86 @@
+mod audio;
+mod commands;
+mod db;
+mod downloader;
+mod engine;
+mod error;
+mod keychain;
+mod state;
+mod tamil_text;
+
+use std::sync::Arc;
+
+use tauri::Manager;
+
+use engine::sidecar::SidecarEngine;
+use engine::JobControl;
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            let app_data = app.path().app_data_dir()?;
+            prepare_app_data(&app_data)?;
+            let database = db::Database::open(app_data.join("kuralstudio.db"))?;
+            let jobs = Arc::new(JobControl::new());
+            let engine = Arc::new(SidecarEngine::start(app.handle().clone()));
+            app.manage(state::AppState::create(
+                database,
+                app_data,
+                engine,
+                jobs,
+            ));
+            engine::spawn_idle_watchdog(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::settings_cmds::get_settings,
+            commands::settings_cmds::update_settings,
+            commands::settings_cmds::accept_consent,
+            commands::settings_cmds::save_hf_token,
+            commands::settings_cmds::clear_hf_token,
+            commands::model_cmds::get_model_status,
+            commands::model_cmds::download_indicf5_model,
+            commands::model_cmds::cancel_model_download,
+            commands::model_cmds::import_custom_model,
+            commands::model_cmds::open_model_page,
+            commands::voice_cmds::list_voice_profiles,
+            commands::voice_cmds::preview_validate_audio,
+            commands::voice_cmds::create_voice_profile,
+            commands::voice_cmds::delete_voice_profile,
+            commands::tts_cmds::generate_speech,
+            commands::tts_cmds::cancel_generation,
+            commands::tts_cmds::list_generations,
+            commands::tts_cmds::delete_generation,
+            commands::tts_cmds::export_audio,
+            commands::tts_cmds::unload_model_now,
+        ])
+        .build(tauri::generate_context!())
+        .expect("KuralStudio failed to start")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(state) = app.try_state::<state::AppState>() {
+                    let engine = std::sync::Arc::clone(&state.engine);
+                    tauri::async_runtime::spawn(async move {
+                        let _ = engine.shutdown().await;
+                    });
+                }
+            }
+        });
+}
+
+fn prepare_app_data(root: &std::path::Path) -> std::io::Result<()> {
+    for relative in [
+        "",
+        "models/indicf5",
+        "models/custom",
+        "voices",
+        "outputs",
+        "temp",
+    ] {
+        std::fs::create_dir_all(root.join(relative))?;
+    }
+    Ok(())
+}

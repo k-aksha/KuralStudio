@@ -1,0 +1,255 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::error::AppError;
+
+pub mod sidecar;
+
+#[async_trait]
+pub trait TtsEngine: Send + Sync {
+    async fn ensure_loaded(&self, model_dir: &Path, device: &str) -> Result<(), AppError>;
+    async fn synthesize_chunk(
+        &self,
+        text: &str,
+        ref_audio_path: &Path,
+        ref_text: &str,
+        output_wav_path: &Path,
+    ) -> Result<f64, AppError>;
+    async fn unload(&self) -> Result<(), AppError>;
+    async fn shutdown(&self) -> Result<(), AppError>;
+    async fn cancel(&self) -> Result<(), AppError>;
+    fn is_loaded(&self) -> bool;
+    fn device_name(&self) -> String {
+        "cpu".into()
+    }
+}
+
+pub struct JobControl {
+    gate: tokio::sync::Mutex<()>,
+    last_used: Mutex<Instant>,
+    running: AtomicBool,
+    cancel: Mutex<Option<CancellationToken>>,
+}
+
+pub struct JobGuard<'a> {
+    control: &'a JobControl,
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl JobControl {
+    pub fn new() -> Self {
+        Self {
+            gate: tokio::sync::Mutex::new(()),
+            last_used: Mutex::new(Instant::now()),
+            running: AtomicBool::new(false),
+            cancel: Mutex::new(None),
+        }
+    }
+
+    pub async fn try_begin(&self) -> Result<JobGuard<'_>, AppError> {
+        let guard = self.gate.try_lock().map_err(|_| AppError::EngineBusy)?;
+        self.running.store(true, Ordering::SeqCst);
+        self.touch();
+        let token = CancellationToken::new();
+        *self.cancel_lock() = Some(token);
+        Ok(JobGuard {
+            control: self,
+            _guard: guard,
+        })
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    pub fn touch(&self) {
+        if let Ok(mut instant) = self.last_used.lock() {
+            *instant = Instant::now();
+        }
+    }
+
+    pub fn idle_for(&self) -> Duration {
+        self.last_used
+            .lock()
+            .map(|instant| instant.elapsed())
+            .unwrap_or(Duration::ZERO)
+    }
+
+    pub fn cancel_generation(&self) {
+        if let Some(token) = self.cancel_lock().as_ref() {
+            token.cancel();
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel_lock()
+            .as_ref()
+            .map(|token| token.is_cancelled())
+            .unwrap_or(false)
+    }
+
+    fn cancel_lock(&self) -> std::sync::MutexGuard<'_, Option<CancellationToken>> {
+        self.cancel
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        self.control.running.store(false, Ordering::SeqCst);
+        self.control.touch();
+        *self.control.cancel_lock() = None;
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EngineStatusEvent {
+    pub status: String,
+    pub device: String,
+}
+
+pub fn spawn_idle_watchdog(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let state = app.state::<crate::state::AppState>();
+            let minutes = state
+                .db
+                .get_settings()
+                .map(|settings| settings.idle_unload_minutes)
+                .unwrap_or(10);
+            let running = state.jobs.is_running();
+            let idle = state.jobs.idle_for();
+            let loaded = state.engine.is_loaded();
+            let engine = Arc::clone(&state.engine);
+            drop(state);
+            if minutes <= 0 || running || !loaded {
+                continue;
+            }
+            if idle < Duration::from_secs((minutes as u64).saturating_mul(60)) {
+                continue;
+            }
+            if engine.unload().await.is_ok() {
+                let _ = app.emit(
+                    "engine-status",
+                    EngineStatusEvent {
+                        status: "unloaded".into(),
+                        device: String::new(),
+                    },
+                );
+            }
+        }
+    });
+}
+
+pub struct NullEngine;
+
+#[async_trait]
+impl TtsEngine for NullEngine {
+    async fn ensure_loaded(&self, _model_dir: &Path, _device: &str) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    async fn synthesize_chunk(
+        &self,
+        _text: &str,
+        _ref_audio_path: &Path,
+        _ref_text: &str,
+        output_wav_path: &Path,
+    ) -> Result<f64, AppError> {
+        if let Some(parent) = output_wav_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(output_wav_path, b"")?;
+        Ok(0.0)
+    }
+
+    async fn unload(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    async fn shutdown(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    async fn cancel(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn is_loaded(&self) -> bool {
+        false
+    }
+}
+
+type CallReply = oneshot::Sender<Result<serde_json::Value, AppError>>;
+
+pub enum ActorMsg {
+    Call {
+        body: serde_json::Value,
+        reply: CallReply,
+    },
+    Cancel,
+    Shutdown,
+}
+
+pub fn worker_python(script: &Path) -> PathBuf {
+    let mut dir = script.parent().map(|path| path.to_path_buf());
+    for _ in 0..6 {
+        let Some(current) = dir.as_ref() else {
+            break;
+        };
+        for candidate in [
+            current.join(".venv/bin/python"),
+            current.join("sidecar/.venv/bin/python"),
+        ] {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+        dir = current.parent().map(|path| path.to_path_buf());
+    }
+    PathBuf::from("python3")
+}
+
+pub fn worker_script(app: &AppHandle) -> PathBuf {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/tts_worker.py");
+    // Dev builds copy resources into target/debug and would keep a stale worker.
+    // Prefer the live sidecar script whenever we are running a debug binary.
+    if cfg!(debug_assertions) && source.is_file() {
+        return source;
+    }
+    if let Ok(resource) = app.path().resource_dir() {
+        let bundled = resource.join("tts_worker.py");
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+    source
+}
+
+pub async fn call_engine(
+    tx: &mpsc::Sender<ActorMsg>,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, AppError> {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    tx.send(ActorMsg::Call {
+        body,
+        reply: reply_tx,
+    })
+    .await
+    .map_err(|_| AppError::EngineCrashed("The voice engine is not running.".into()))?;
+    reply_rx
+        .await
+        .map_err(|_| AppError::EngineCrashed("The voice engine stopped.".into()))?
+}

@@ -1,0 +1,19 @@
+# Python 3.12 recommended (Homebrew 3.15 is too new for current torch wheels).
+torch>=2.4.0
+torchaudio>=2.4.0
+transformers==4.49.0
+soundfile>=0.12.1
+numpy>=2.0,<3
+safetensors>=0.4.5
+huggingface_hub>=0.25.0
+pydub>=0.25.1
+vocos>=0.1.0
+einops>=0.8.0
+ema-pytorch>=0.5.2
+librosa>=0.10.0
+omegaconf>=2.3.0
+scipy>=1.11.0
+pyarrow>=15.0.0
+# IndicF5 still declares numpy<=1.26.4; install it, then keep numpy 2 for pyarrow.
+git+https://github.com/ai4bharat/IndicF5.git
+pyinstaller>=6.10.0
