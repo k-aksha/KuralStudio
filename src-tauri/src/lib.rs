@@ -4,9 +4,13 @@ mod db;
 mod downloader;
 mod engine;
 mod error;
+mod expression;
+mod harness;
 mod keychain;
+mod script_text;
 mod state;
 mod tamil_text;
+mod tanglish;
 
 use std::sync::Arc;
 
@@ -39,8 +43,13 @@ pub fn run() {
             commands::settings_cmds::get_settings,
             commands::settings_cmds::update_settings,
             commands::settings_cmds::accept_consent,
+            commands::settings_cmds::get_provider_secrets,
             commands::settings_cmds::save_hf_token,
             commands::settings_cmds::clear_hf_token,
+            commands::settings_cmds::save_openai_key,
+            commands::settings_cmds::clear_openai_key,
+            commands::settings_cmds::save_gemini_key,
+            commands::settings_cmds::clear_gemini_key,
             commands::model_cmds::get_model_status,
             commands::model_cmds::download_indicf5_model,
             commands::model_cmds::cancel_model_download,

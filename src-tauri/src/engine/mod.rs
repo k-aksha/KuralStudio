@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::AppError;
 
+pub mod cloud;
 pub mod sidecar;
 
 #[async_trait]

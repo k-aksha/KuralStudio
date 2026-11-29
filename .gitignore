@@ -8,6 +8,7 @@ src-tauri/binaries/tts-engine-*
 sidecar/.venv/
 sidecar/__pycache__/
 sidecar/*.pyc
+sidecar/build/
 release/*.dmg
 *.log
 .env

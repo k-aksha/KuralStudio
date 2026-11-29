@@ -1,17 +1,15 @@
 use unicode_normalization::UnicodeNormalization;
 
+use crate::db::ScriptLanguage;
+use crate::script_text::prepare_script_text;
+
+#[allow(dead_code)]
 const MAX_CHUNK_CHARS: usize = 180;
 const TINY_CHUNK_CHARS: usize = 25;
 
+#[allow(dead_code)]
 pub fn prepare_tamil_text(text: &str, normalize_numbers: bool) -> (String, Vec<String>) {
-    let clean = sanitize(text);
-    let normalized = if normalize_numbers {
-        expand_numbers(&clean)
-    } else {
-        clean
-    };
-    let chunks = chunk_tamil_text(&normalized, MAX_CHUNK_CHARS);
-    (normalized, chunks)
+    prepare_script_text(text, ScriptLanguage::Ta, normalize_numbers, false)
 }
 
 pub fn chunk_tamil_text(text: &str, max_chars: usize) -> Vec<String> {

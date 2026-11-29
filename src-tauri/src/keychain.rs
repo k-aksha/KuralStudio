@@ -1,37 +1,72 @@
 use crate::error::AppError;
 
 const SERVICE: &str = "com.kuralstudio.app";
-const USER: &str = "hf_token";
+const HF_USER: &str = "hf_token";
+pub const OPENAI_USER: &str = "openai_api_key";
+pub const GEMINI_USER: &str = "gemini_api_key";
 
 fn normalize(token: &str) -> String {
     token.chars().filter(|ch| !ch.is_whitespace()).collect()
 }
 
-/// Stores a Hugging Face Read token. The token is never written to logs.
 pub fn save_hf_token(token: &str) -> Result<(), AppError> {
-    let token = normalize(token);
-    if token.is_empty() {
-        return Err(AppError::io(
-            "Enter a Hugging Face Read token before saving.",
-        ));
-    }
-    store(&token)
+    save_secret(HF_USER, token, "Hugging Face Read token")
 }
 
 pub fn clear_hf_token() -> Result<(), AppError> {
-    remove()
+    clear_secret(HF_USER, "Hugging Face token")
 }
 
 pub fn get_hf_token() -> Result<Option<String>, AppError> {
-    read()
+    get_secret(HF_USER, "Hugging Face token")
 }
 
 pub fn has_hf_token() -> Result<bool, AppError> {
     Ok(get_hf_token()?.is_some())
 }
 
+pub fn save_openai_key(token: &str) -> Result<(), AppError> {
+    save_secret(OPENAI_USER, token, "OpenAI API key")
+}
+
+pub fn clear_openai_key() -> Result<(), AppError> {
+    clear_secret(OPENAI_USER, "OpenAI API key")
+}
+
+pub fn get_openai_key() -> Result<Option<String>, AppError> {
+    get_secret(OPENAI_USER, "OpenAI API key")
+}
+
+pub fn save_gemini_key(token: &str) -> Result<(), AppError> {
+    save_secret(GEMINI_USER, token, "Gemini API key")
+}
+
+pub fn clear_gemini_key() -> Result<(), AppError> {
+    clear_secret(GEMINI_USER, "Gemini API key")
+}
+
+pub fn get_gemini_key() -> Result<Option<String>, AppError> {
+    get_secret(GEMINI_USER, "Gemini API key")
+}
+
+fn save_secret(account: &str, token: &str, label: &str) -> Result<(), AppError> {
+    let token = normalize(token);
+    if token.is_empty() {
+        return Err(AppError::io(format!("Enter a {label} before saving.")));
+    }
+    store(account, &token, label)
+}
+
+fn clear_secret(account: &str, label: &str) -> Result<(), AppError> {
+    remove(account, label)
+}
+
+fn get_secret(account: &str, label: &str) -> Result<Option<String>, AppError> {
+    read(account, label)
+}
+
 #[cfg(target_os = "macos")]
-fn store(token: &str) -> Result<(), AppError> {
+fn store(account: &str, token: &str, label: &str) -> Result<(), AppError> {
     let output = std::process::Command::new("security")
         .args([
             "add-generic-password",
@@ -39,28 +74,28 @@ fn store(token: &str) -> Result<(), AppError> {
             "-s",
             SERVICE,
             "-a",
-            USER,
+            account,
             "-w",
             token,
         ])
         .output()
-        .map_err(|_| AppError::io("Could not open the system keychain for the Hugging Face token."))?;
+        .map_err(|_| AppError::io(format!("Could not open the system keychain for the {label}.")))?;
     if output.status.success() {
         return Ok(());
     }
     Err(AppError::io(keychain_failure(
-        "Could not save the Hugging Face token in the system keychain.",
+        &format!("Could not save the {label} in the system keychain."),
         &output.stderr,
         token,
     )))
 }
 
 #[cfg(target_os = "macos")]
-fn read() -> Result<Option<String>, AppError> {
+fn read(account: &str, label: &str) -> Result<Option<String>, AppError> {
     let output = std::process::Command::new("security")
-        .args(["find-generic-password", "-s", SERVICE, "-a", USER, "-w"])
+        .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
         .output()
-        .map_err(|_| AppError::io("Could not read the Hugging Face token from the system keychain."))?;
+        .map_err(|_| AppError::io(format!("Could not read the {label} from the system keychain.")))?;
     if output.status.success() {
         let token = normalize(&String::from_utf8_lossy(&output.stdout));
         return Ok((!token.is_empty()).then_some(token));
@@ -69,18 +104,20 @@ fn read() -> Result<Option<String>, AppError> {
     if detail.contains("could not be found") || output.status.code() == Some(44) {
         return Ok(None);
     }
-    Err(AppError::io(
-        "Could not read the Hugging Face token from the system keychain.",
-    ))
+    Err(AppError::io(format!(
+        "Could not read the {label} from the system keychain."
+    )))
 }
 
 #[cfg(target_os = "macos")]
-fn remove() -> Result<(), AppError> {
+fn remove(account: &str, label: &str) -> Result<(), AppError> {
     let output = std::process::Command::new("security")
-        .args(["delete-generic-password", "-s", SERVICE, "-a", USER])
+        .args(["delete-generic-password", "-s", SERVICE, "-a", account])
         .output()
         .map_err(|_| {
-            AppError::io("Could not remove the Hugging Face token from the system keychain.")
+            AppError::io(format!(
+                "Could not remove the {label} from the system keychain."
+            ))
         })?;
     if output.status.success() {
         return Ok(());
@@ -89,46 +126,46 @@ fn remove() -> Result<(), AppError> {
     if detail.contains("could not be found") || output.status.code() == Some(44) {
         return Ok(());
     }
-    Err(AppError::io(
-        "Could not remove the Hugging Face token from the system keychain.",
-    ))
+    Err(AppError::io(format!(
+        "Could not remove the {label} from the system keychain."
+    )))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn entry() -> Result<keyring::Entry, AppError> {
-    keyring::Entry::new(SERVICE, USER)
-        .map_err(|_| AppError::io("Could not open the system keychain for the Hugging Face token."))
+fn entry(account: &str, label: &str) -> Result<keyring::Entry, AppError> {
+    keyring::Entry::new(SERVICE, account)
+        .map_err(|_| AppError::io(format!("Could not open the system keychain for the {label}.")))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn store(token: &str) -> Result<(), AppError> {
-    entry()?
+fn store(account: &str, token: &str, label: &str) -> Result<(), AppError> {
+    entry(account, label)?
         .set_password(token)
-        .map_err(|_| AppError::io("Could not save the Hugging Face token in the system keychain."))
+        .map_err(|_| AppError::io(format!("Could not save the {label} in the system keychain.")))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read() -> Result<Option<String>, AppError> {
-    match entry()?.get_password() {
+fn read(account: &str, label: &str) -> Result<Option<String>, AppError> {
+    match entry(account, label)?.get_password() {
         Ok(token) => {
             let token = normalize(&token);
             Ok((!token.is_empty()).then_some(token))
         }
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err(AppError::io(
-            "Could not read the Hugging Face token from the system keychain.",
-        )),
+        Err(_) => Err(AppError::io(format!(
+            "Could not read the {label} from the system keychain."
+        ))),
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn remove() -> Result<(), AppError> {
-    match entry()?.delete_credential() {
+fn remove(account: &str, label: &str) -> Result<(), AppError> {
+    match entry(account, label)?.delete_credential() {
         Ok(()) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err(AppError::io(
-            "Could not remove the Hugging Face token from the system keychain.",
-        )),
+        Err(_) => Err(AppError::io(format!(
+            "Could not remove the {label} from the system keychain."
+        ))),
     }
 }
 

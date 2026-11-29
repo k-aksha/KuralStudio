@@ -17,6 +17,13 @@ const KEY_IDLE_UNLOAD_MINUTES: &str = "idle_unload_minutes";
 const KEY_ACTIVE_MODEL_PATH: &str = "active_model_path";
 const KEY_UI_LANGUAGE: &str = "ui_language";
 const KEY_NORMALIZE_NUMBERS: &str = "normalize_numbers";
+const KEY_TANGLISH_ASSIST: &str = "tanglish_assist";
+const KEY_TTS_PROVIDER: &str = "tts_provider";
+const KEY_OPENAI_VOICE: &str = "openai_voice";
+const KEY_GEMINI_VOICE: &str = "gemini_voice";
+const KEY_OLLAMA_HOST: &str = "ollama_host";
+const KEY_OLLAMA_MODEL: &str = "ollama_model";
+const KEY_OLLAMA_VOICE: &str = "ollama_voice";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -81,6 +88,10 @@ impl ComputeDevice {
 pub enum UiLanguage {
     En,
     Ta,
+    Hi,
+    Kn,
+    Ml,
+    Te,
 }
 
 impl UiLanguage {
@@ -88,6 +99,10 @@ impl UiLanguage {
         match self {
             Self::En => "en",
             Self::Ta => "ta",
+            Self::Hi => "hi",
+            Self::Kn => "kn",
+            Self::Ml => "ml",
+            Self::Te => "te",
         }
     }
 
@@ -95,8 +110,50 @@ impl UiLanguage {
         match value {
             "en" => Ok(Self::En),
             "ta" => Ok(Self::Ta),
-            _ => Err(AppError::io("Choose English or Tamil for the interface.")),
+            "hi" => Ok(Self::Hi),
+            "kn" => Ok(Self::Kn),
+            "ml" => Ok(Self::Ml),
+            "te" => Ok(Self::Te),
+            _ => Err(AppError::io(
+                "Choose English, Tamil, Hindi, Kannada, Malayalam, or Telugu for the interface.",
+            )),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TtsProvider {
+    Local,
+    Openai,
+    Gemini,
+    Ollama,
+}
+
+impl TtsProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Openai => "openai",
+            Self::Gemini => "gemini",
+            Self::Ollama => "ollama",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, AppError> {
+        match value {
+            "local" => Ok(Self::Local),
+            "openai" => Ok(Self::Openai),
+            "gemini" => Ok(Self::Gemini),
+            "ollama" => Ok(Self::Ollama),
+            _ => Err(AppError::io(
+                "Choose Local, OpenAI, Gemini, or Ollama for speech.",
+            )),
+        }
+    }
+
+    pub fn is_cloud(self) -> bool {
+        !matches!(self, Self::Local)
     }
 }
 
@@ -143,6 +200,13 @@ pub struct AppSettings {
     pub idle_unload_minutes: i64,
     pub ui_language: UiLanguage,
     pub normalize_numbers: bool,
+    pub tanglish_assist: bool,
+    pub tts_provider: TtsProvider,
+    pub openai_voice: String,
+    pub gemini_voice: String,
+    pub ollama_host: String,
+    pub ollama_model: String,
+    pub ollama_voice: String,
     pub active_model_path: Option<String>,
 }
 
@@ -205,6 +269,13 @@ pub struct SettingsPatch {
     pub idle_unload_minutes: Option<i64>,
     pub ui_language: Option<String>,
     pub normalize_numbers: Option<bool>,
+    pub tanglish_assist: Option<bool>,
+    pub tts_provider: Option<String>,
+    pub openai_voice: Option<String>,
+    pub gemini_voice: Option<String>,
+    pub ollama_host: Option<String>,
+    pub ollama_model: Option<String>,
+    pub ollama_voice: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub active_model_path: Option<Option<String>>,
 }
@@ -251,6 +322,25 @@ impl Database {
                 .unwrap_or(UiLanguage::En),
             normalize_numbers: setting_on(&conn, KEY_NORMALIZE_NUMBERS)?.as_deref()
                 != Some("false"),
+            tanglish_assist: setting_on(&conn, KEY_TANGLISH_ASSIST)?.as_deref() != Some("false"),
+            tts_provider: setting_on(&conn, KEY_TTS_PROVIDER)?
+                .and_then(|value| TtsProvider::parse(&value).ok())
+                .unwrap_or(TtsProvider::Local),
+            openai_voice: setting_on(&conn, KEY_OPENAI_VOICE)?
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "nova".into()),
+            gemini_voice: setting_on(&conn, KEY_GEMINI_VOICE)?
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "Kore".into()),
+            ollama_host: setting_on(&conn, KEY_OLLAMA_HOST)?
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "http://127.0.0.1:11434".into()),
+            ollama_model: setting_on(&conn, KEY_OLLAMA_MODEL)?
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "phonon".into()),
+            ollama_voice: setting_on(&conn, KEY_OLLAMA_VOICE)?
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "Zoey".into()),
             active_model_path: setting_on(&conn, KEY_ACTIVE_MODEL_PATH)?
                 .map(|path| path.trim().to_string())
                 .filter(|path| !path.is_empty()),
@@ -301,6 +391,34 @@ impl Database {
                 KEY_NORMALIZE_NUMBERS,
                 if normalize { "true" } else { "false" },
             )?;
+        }
+
+        if let Some(assist) = patch.tanglish_assist {
+            put_setting(
+                &tx,
+                KEY_TANGLISH_ASSIST,
+                if assist { "true" } else { "false" },
+            )?;
+        }
+
+        if let Some(provider) = &patch.tts_provider {
+            let parsed = TtsProvider::parse(provider)?;
+            put_setting(&tx, KEY_TTS_PROVIDER, parsed.as_str())?;
+        }
+        if let Some(voice) = &patch.openai_voice {
+            put_setting(&tx, KEY_OPENAI_VOICE, voice.trim())?;
+        }
+        if let Some(voice) = &patch.gemini_voice {
+            put_setting(&tx, KEY_GEMINI_VOICE, voice.trim())?;
+        }
+        if let Some(host) = &patch.ollama_host {
+            put_setting(&tx, KEY_OLLAMA_HOST, host.trim())?;
+        }
+        if let Some(model) = &patch.ollama_model {
+            put_setting(&tx, KEY_OLLAMA_MODEL, model.trim())?;
+        }
+        if let Some(voice) = &patch.ollama_voice {
+            put_setting(&tx, KEY_OLLAMA_VOICE, voice.trim())?;
         }
 
         if let Some(path) = &patch.active_model_path {
@@ -621,6 +739,13 @@ mod tests {
                 idle_unload_minutes: 10,
                 ui_language: UiLanguage::En,
                 normalize_numbers: true,
+                tanglish_assist: true,
+                tts_provider: TtsProvider::Local,
+                openai_voice: "nova".into(),
+                gemini_voice: "Kore".into(),
+                ollama_host: "http://127.0.0.1:11434".into(),
+                ollama_model: "phonon".into(),
+                ollama_voice: "Zoey".into(),
                 active_model_path: None,
             }
         );
@@ -850,6 +975,13 @@ mod tests {
             idle_unload_minutes: 30,
             ui_language: UiLanguage::Ta,
             normalize_numbers: false,
+            tanglish_assist: true,
+            tts_provider: TtsProvider::Local,
+            openai_voice: "nova".into(),
+            gemini_voice: "Kore".into(),
+            ollama_host: "http://127.0.0.1:11434".into(),
+            ollama_model: "phonon".into(),
+            ollama_voice: "Zoey".into(),
             active_model_path: None,
         };
         let value = serde_json::to_value(settings).unwrap();
@@ -858,6 +990,8 @@ mod tests {
         assert_eq!(value["idleUnloadMinutes"], 30);
         assert_eq!(value["uiLanguage"], "ta");
         assert_eq!(value["normalizeNumbers"], false);
+        assert_eq!(value["tanglishAssist"], true);
+        assert_eq!(value["ttsProvider"], "local");
         assert!(value["activeModelPath"].is_null());
     }
 }

@@ -63,18 +63,45 @@ pub fn prepare_voice_file(source: &Path, dest: &Path) -> Result<AudioValidationR
     Ok(validation_from(&analyzed))
 }
 
+#[derive(Debug, Clone)]
+pub enum StitchPiece {
+    Wav(PathBuf),
+    Silence { samples: usize },
+}
+
 pub fn stitch_wav_files(chunks: &[PathBuf], dest: &Path) -> Result<f64, AppError> {
-    if chunks.is_empty() {
+    let mut pieces = Vec::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        if index > 0 {
+            pieces.push(StitchPiece::Silence {
+                samples: GAP_SAMPLES,
+            });
+        }
+        pieces.push(StitchPiece::Wav(chunk.clone()));
+    }
+    stitch_pieces(&pieces, dest)
+}
+
+pub fn silence_samples_for_ms(millis: u32) -> usize {
+    ((u64::from(TARGET_RATE) * u64::from(millis)) / 1000) as usize
+}
+
+pub fn stitch_pieces(pieces: &[StitchPiece], dest: &Path) -> Result<f64, AppError> {
+    if pieces.is_empty() || !pieces.iter().any(|piece| matches!(piece, StitchPiece::Wav(_))) {
         return Err(AppError::io("There was no speech to join together."));
     }
     let mut joined = Vec::new();
-    for (index, chunk) in chunks.iter().enumerate() {
-        let mut samples = read_wav_mono(chunk)?;
-        apply_edge_fades(&mut samples);
-        if index > 0 {
-            joined.extend(std::iter::repeat(0.0).take(GAP_SAMPLES));
+    for piece in pieces {
+        match piece {
+            StitchPiece::Silence { samples } => {
+                joined.extend(std::iter::repeat(0.0).take(*samples));
+            }
+            StitchPiece::Wav(path) => {
+                let mut samples = read_wav_mono(path)?;
+                apply_edge_fades(&mut samples);
+                joined.extend(samples);
+            }
         }
-        joined.extend(samples);
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;

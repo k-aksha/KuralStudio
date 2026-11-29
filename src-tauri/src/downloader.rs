@@ -10,9 +10,39 @@ use tokio_util::sync::CancellationToken;
 use crate::error::AppError;
 
 pub const INDICF5_REPO: &str = "ai4bharat/IndicF5";
-const TREE_URL: &str = "https://huggingface.co/api/models/ai4bharat/IndicF5/tree/main";
-const RESOLVE_BASE: &str = "https://huggingface.co/ai4bharat/IndicF5/resolve/main";
 const VOCOS_REPO: &str = "charactr/vocos-mel-24khz";
+
+pub fn normalize_hf_repo(input: &str) -> Result<String, AppError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::io("Enter a Hugging Face model id, like ai4bharat/IndicF5."));
+    }
+    let mut repo = trimmed.trim_end_matches('/').to_string();
+    if let Some(rest) = repo
+        .strip_prefix("https://huggingface.co/")
+        .or_else(|| repo.strip_prefix("http://huggingface.co/"))
+    {
+        repo = rest
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .take(2)
+            .collect::<Vec<_>>()
+            .join("/");
+    }
+    let parts: Vec<_> = repo.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.len() != 2
+        || parts.iter().any(|part| {
+            !part
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        })
+    {
+        return Err(AppError::io(
+            "Use a Hugging Face model id like owner/model-name.",
+        ));
+    }
+    Ok(format!("{}/{}", parts[0], parts[1]))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,9 +121,22 @@ pub fn vocos_files() -> Vec<RemoteFile> {
         .collect()
 }
 
+#[allow(dead_code)]
 pub async fn indicf5_files(token: &str) -> Result<Vec<RemoteFile>, AppError> {
+    hf_repo_files(INDICF5_REPO, token).await
+}
+
+pub async fn hf_repo_files(repo: &str, token: &str) -> Result<Vec<RemoteFile>, AppError> {
+    let repo = normalize_hf_repo(repo)?;
+    let tree_url = format!("https://huggingface.co/api/models/{repo}/tree/main");
+    let resolve_base = format!("https://huggingface.co/{repo}/resolve/main");
     let client = http_client()?;
-    collect_files(&client, TREE_URL, RESOLVE_BASE, token).await
+    collect_files(&client, &tree_url, &resolve_base, token).await
+}
+
+pub fn needs_vocos_companion(repo: &str) -> bool {
+    let lower = repo.to_ascii_lowercase();
+    lower.contains("indicf5") || lower.contains("inf5") || lower.contains("f5-tts") || lower.contains("f5_tts")
 }
 
 pub async fn collect_files(
@@ -655,5 +698,18 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].relative_path, "pkg/inner/model.py");
         assert!(files[0].url.ends_with("/files/pkg/inner/model.py"));
+    }
+
+    #[test]
+    fn normalize_hf_repo_accepts_urls_and_ids() {
+        assert_eq!(
+            normalize_hf_repo("ai4bharat/IndicF5").unwrap(),
+            "ai4bharat/IndicF5"
+        );
+        assert_eq!(
+            normalize_hf_repo("https://huggingface.co/ai4bharat/IndicF5").unwrap(),
+            "ai4bharat/IndicF5"
+        );
+        assert!(normalize_hf_repo("not-a-repo").is_err());
     }
 }

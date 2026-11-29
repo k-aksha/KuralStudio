@@ -270,6 +270,75 @@ def as_audio(result):
     return audio
 
 
+def strip_reference_bleed(generated, ref_audio_path: str, sample_rate: int = 24000):
+    """F5 keeps the sample in the mel stream; a bad cut leaves it at the start of the output."""
+    import numpy as np
+    import soundfile as sf
+
+    audio = np.asarray(generated, dtype=np.float32).reshape(-1)
+    if audio.size < sample_rate // 2:
+        return audio
+
+    try:
+        ref, ref_sr = sf.read(ref_audio_path, dtype="float32", always_2d=False)
+    except Exception as exc:
+        log(f"warning: could not read reference clip for bleed trim: {exc}")
+        return audio
+    ref = np.asarray(ref, dtype=np.float32).reshape(-1)
+    if ref_sr != sample_rate and ref.size > 1:
+        # Voices are saved at 24 kHz; if not, fall back to a fixed head trim.
+        trim = min(audio.size // 10, int(0.12 * sample_rate))
+        return fade_in(audio[trim:], sample_rate)
+
+    hop = 256
+    # Always drop a couple of mel frames; hop alignment often leaves a whisper of the sample.
+    floor_trim = min(audio.size // 8, hop * 3)
+    max_trim = min(audio.size // 3, int(1.25 * sample_rate))
+
+    template_len = min(ref.size, int(0.35 * sample_rate))
+    if template_len < hop * 4:
+        return fade_in(audio[floor_trim:], sample_rate)
+
+    template = ref[-template_len:].astype(np.float32)
+    template = template - float(template.mean())
+    template_norm = float(np.linalg.norm(template)) + 1e-8
+
+    best_score = 0.0
+    best_at = floor_trim
+    # Search where the end of the sample best matches the start of the generation.
+    last = max(floor_trim, max_trim - template_len)
+    step = hop
+    for start in range(0, last + 1, step):
+        window = audio[start : start + template_len]
+        if window.size < template_len:
+            break
+        centered = window - float(window.mean())
+        score = float(np.dot(centered, template) / ((np.linalg.norm(centered) + 1e-8) * template_norm))
+        if score > best_score:
+            best_score = score
+            best_at = start + template_len
+
+    trim = floor_trim
+    if best_score >= 0.35:
+        trim = min(audio.size - hop * 4, max(floor_trim, best_at))
+        log(f"trimmed reference bleed: {trim / sample_rate:.2f}s score={best_score:.2f}")
+    else:
+        trim = floor_trim
+
+    return fade_in(audio[trim:], sample_rate)
+
+
+def fade_in(audio, sample_rate: int, fade_ms: int = 12):
+    import numpy as np
+
+    out = np.asarray(audio, dtype=np.float32).reshape(-1)
+    fade = min(out.size, int(sample_rate * fade_ms / 1000))
+    if fade > 1:
+        out = out.copy()
+        out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+    return out
+
+
 def run_inference(text: str, ref_audio_path: str, ref_text: str):
     if MODEL is None:
         raise RuntimeError("The Tamil voice model is not loaded.")
@@ -302,6 +371,7 @@ def synthesize(message: dict) -> dict:
         load_model(MODEL_DIR, "cpu")
         DEVICE = "cpu"
         audio = as_audio(run_inference(text, ref_audio, ref_text))
+    audio = strip_reference_bleed(audio, ref_audio)
     if CANCEL.is_set():
         raise InterruptedError("Speech generation was cancelled.")
     sf.write(output_path, audio, samplerate=24000)

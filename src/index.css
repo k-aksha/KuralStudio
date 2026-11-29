@@ -10,7 +10,130 @@ body,
 
 body {
   margin: 0;
-  background: #12130f;
-  color: #f4f0e6;
-  font-family: "Noto Sans Tamil", "Tamil Sangam MN", system-ui, sans-serif;
+  background: #0b0b0b;
+  color: #f4f4f5;
+  font-family:
+    "Plus Jakarta Sans",
+    "Noto Sans Tamil",
+    "Noto Sans Devanagari",
+    "Noto Sans Kannada",
+    "Noto Sans Malayalam",
+    "Noto Sans Telugu",
+    "Tamil Sangam MN",
+    system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .ks-card {
+    @apply rounded-card border border-white/[0.06] bg-panel shadow-card;
+  }
+
+  .ks-panel {
+    @apply rounded-card border border-white/[0.06] bg-surface;
+  }
+
+  .ks-glass {
+    @apply rounded-card border border-white/[0.08] bg-white/[0.04] shadow-card backdrop-blur-xl;
+  }
+
+  .ks-input {
+    @apply box-border h-12 w-full rounded-xl border border-white/[0.08] bg-ink px-3 text-sm leading-none text-parchment outline-none transition placeholder:text-muted/60 focus:border-gold/50;
+  }
+
+  select.ks-input {
+    @apply cursor-pointer appearance-none bg-[length:12px_12px] bg-[right_0.85rem_center] bg-no-repeat pr-10;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238B8B8B' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+
+  textarea.ks-input {
+    @apply h-auto min-h-[6.5rem] resize-y py-3 leading-relaxed;
+  }
+
+  .ks-btn-primary {
+    @apply rounded-xl bg-gold px-5 py-3 text-sm font-semibold text-ink shadow-glow transition hover:bg-gold-soft disabled:opacity-40;
+  }
+
+  .ks-btn-secondary {
+    @apply rounded-xl border border-gold/40 bg-gold/10 px-4 py-2.5 text-sm font-medium text-gold transition hover:bg-gold/20;
+  }
+
+  .ks-btn-ghost {
+    @apply rounded-xl border border-white/[0.08] bg-elev px-3 py-2 text-sm text-parchment/80 transition hover:border-white/15 hover:bg-white/[0.04];
+  }
+
+  .ks-icon-btn {
+    @apply rounded-xl border border-white/[0.08] bg-elev p-2.5 text-parchment/70 transition hover:border-gold/30 hover:text-gold;
+  }
+
+  .ks-pill {
+    @apply inline-flex items-center rounded-pill px-2.5 py-0.5 text-[11px] font-medium;
+  }
+
+  .ks-pill-ok {
+    @apply ks-pill bg-success/15 text-success;
+  }
+
+  .ks-pill-warn {
+    @apply ks-pill bg-danger/15 text-danger;
+  }
+
+  .ks-pill-muted {
+    @apply ks-pill bg-white/10 text-parchment/60;
+  }
+
+  .ks-label {
+    @apply text-[11px] font-medium uppercase tracking-[0.16em] text-muted;
+  }
+
+  .ks-progress {
+    @apply h-1.5 overflow-hidden rounded-pill bg-white/10;
+  }
+
+  .ks-progress > span,
+  .ks-progress-fill {
+    @apply h-full rounded-pill bg-gradient-to-r from-gold to-gold-soft;
+  }
+}
+
+.player-scrubber::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.player-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border-radius: 999px;
+  border: 2px solid #0b0b0b;
+  background: #ff6b00;
+  box-shadow: 0 0 0 1px rgba(255, 107, 0, 0.55);
+  cursor: pointer;
+}
+
+.player-scrubber::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.player-scrubber::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #ff6b00;
+}
+
+.player-scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid #0b0b0b;
+  background: #ff6b00;
+  box-shadow: 0 0 0 1px rgba(255, 107, 0, 0.55);
+  cursor: pointer;
 }

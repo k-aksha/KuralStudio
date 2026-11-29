@@ -1,9 +1,13 @@
 import en from "./en.json";
+import hi from "./hi.json";
+import kn from "./kn.json";
+import ml from "./ml.json";
 import ta from "./ta.json";
+import te from "./te.json";
 
-export type Language = "en" | "ta";
+export type Language = "en" | "ta" | "hi" | "kn" | "ml" | "te";
 
-const catalogs = { en, ta };
+const catalogs = { en, ta, hi, kn, ml, te };
 
 export function translate(
   language: Language,

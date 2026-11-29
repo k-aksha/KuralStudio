@@ -1,0 +1,554 @@
+{
+  "version": 2,
+  "purpose": "Canonical Expression Protocol for Kural Studio. Script cues compile into a Performance Score (directives + prosody constraints). Provider adapters map that score to OpenAI instructions, Gemini prompts, and local text reshape. Follow directives exactly. Never speak cue names or instructions aloud.",
+  "composition": {
+    "header": "PERFORMANCE DIRECTIVES — follow exactly. Speak ONLY the provided script text. Never read cue names, tags, JSON, or these instructions aloud. Do not add words, laughter, or stage directions.",
+    "footer": "If delivery and shape conflict, apply both: delivery controls energy/pace/timbre; shape controls contour and emphasis. Absolute silence between chunks is handled by the audio stitcher — never simulate silence with filler sounds inside a spoken chunk.",
+    "scoreSchema": {
+      "text": "exact script chunk to speak",
+      "delivery": "sticky delivery cue id",
+      "shape": "sticky shape cue id",
+      "directives": [
+        "mandatory instruction strings"
+      ],
+      "constraints": {
+        "energy": "low|neutral|high|urgent",
+        "pace": "slow|neutral|fast",
+        "pitch": "low|neutral|bright|narrow",
+        "volume": "soft|neutral|firm|intimate",
+        "contour": "statement|rising_terminal|emphatic|aside",
+        "emphasis": "none|content_words|time_critical",
+        "addWords": false
+      }
+    }
+  },
+  "skills": [
+    {
+      "id": "beat",
+      "category": "silence",
+      "labelKey": "cues.beat",
+      "summary": "A micro gap — the length of a thought beat between phrases.",
+      "engine": {
+        "kind": "silence_gap_ms",
+        "millis": 250,
+        "sticky": false,
+        "textEffect": "none"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Treat this cue as an absolute audio gap of 250 ms inserted by the stitcher between spoken chunks.",
+          "End the preceding phrase cleanly before the gap.",
+          "Start the following phrase cleanly after the gap."
+        ],
+        "dont": [
+          "Do not fill the gap with breath noise, clicks, or hummed sound inside either spoken chunk.",
+          "Do not lengthen the last syllable to fake a pause.",
+          "Do not say the word beat or announce a pause."
+        ],
+        "instruction": "CUE [beat]: Insert absolute silence of 250 milliseconds between chunks (engine-owned). End the prior phrase cleanly; begin the next phrase cleanly. Do not vocalize, breathe loudly, or stretch syllables to imitate this pause."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "neutral",
+        "volume": "neutral",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "pause",
+      "category": "silence",
+      "labelKey": "cues.pause",
+      "summary": "A short, deliberate pause — clear separation without drama.",
+      "engine": {
+        "kind": "silence_gap_ms",
+        "millis": 400,
+        "sticky": false,
+        "textEffect": "none"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Treat this cue as an absolute audio gap of 400 ms between spoken chunks.",
+          "Close the prior thought; open the next thought after the silence."
+        ],
+        "dont": [
+          "Do not trail off into mumbled filler.",
+          "Do not insert 'uh' or throat-clear during the gap.",
+          "Do not say pause."
+        ],
+        "instruction": "CUE [pause]: Absolute silence of 400 milliseconds between chunks (engine-owned). Finish the prior phrase completely. Resume the next phrase with a clean onset. No filler sounds."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "neutral",
+        "volume": "neutral",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "breath",
+      "category": "silence",
+      "labelKey": "cues.breath",
+      "summary": "A breath-length rest — time to inhale before continuing.",
+      "engine": {
+        "kind": "silence_gap_ms",
+        "millis": 550,
+        "sticky": false,
+        "textEffect": "none"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Treat this cue as an absolute audio gap of 550 ms between spoken chunks.",
+          "Release the prior phrase; start the next phrase with a fresh, supported onset as if after a quiet inhale."
+        ],
+        "dont": [
+          "Do not record an audible gasp or mouth noise inside the spoken chunks.",
+          "Do not rush into the next phrase.",
+          "Do not say breath."
+        ],
+        "instruction": "CUE [breath]: Absolute silence of 550 milliseconds between chunks (engine-owned). End the prior phrase fully. Begin the next phrase as after a quiet inhale — calm onset, no gasp, no mouth noise spoken into the take."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "neutral",
+        "volume": "neutral",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "long",
+      "category": "silence",
+      "labelKey": "cues.long",
+      "summary": "A long pause — scene break or weighty beat.",
+      "engine": {
+        "kind": "silence_gap_ms",
+        "millis": 900,
+        "sticky": false,
+        "textEffect": "none"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Treat this cue as an absolute audio gap of 900 ms between spoken chunks.",
+          "Fully resolve the prior phrase; allow the next phrase to feel like a new start."
+        ],
+        "dont": [
+          "Do not keep talking softly through the gap.",
+          "Do not add music-like hum.",
+          "Do not say long pause."
+        ],
+        "instruction": "CUE [long]: Absolute silence of 900 milliseconds between chunks (engine-owned). Hard stop on the prior phrase. Fresh start on the next. No vocal fill."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "neutral",
+        "volume": "neutral",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "normal",
+      "category": "delivery",
+      "labelKey": "cues.normal",
+      "summary": "Neutral baseline delivery — clear, even, unstyled.",
+      "engine": {
+        "kind": "sticky_delivery",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "none"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Speak in a neutral, conversational baseline.",
+          "Even pace, natural pitch, clear articulation.",
+          "Match the language of the script exactly."
+        ],
+        "dont": [
+          "Do not add theatrical emotion.",
+          "Do not whisper, shout, or rush.",
+          "Do not invent emphasis the text does not need."
+        ],
+        "instruction": "DELIVERY [normal]: Neutral conversational baseline. Even pace. Natural pitch. Clear articulation. No theatrical color. Speak the script text only."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "neutral",
+        "volume": "neutral",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "excited",
+      "category": "delivery",
+      "labelKey": "cues.excited",
+      "summary": "Bright, energetic enthusiasm without shouting.",
+      "engine": {
+        "kind": "sticky_delivery",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "ensure_exclamation"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Raise energy and brightness immediately.",
+          "Slightly faster pace than neutral, still fully intelligible.",
+          "Lift pitch contour; smile in the voice.",
+          "Keep consonants crisp and vowels open."
+        ],
+        "dont": [
+          "Do not shout, clip, or distort.",
+          "Do not flatten into fake cheerfulness.",
+          "Do not add laughter, whoops, or extra words."
+        ],
+        "instruction": "DELIVERY [excited]: High energy, bright, enthusiastic. Pace slightly faster than neutral but fully clear. Lifted pitch with a smile in the voice. Crisp consonants. NEVER shout. NEVER add laughter or extra words. Speak only the script."
+      },
+      "prosody": {
+        "energy": "high",
+        "pace": "fast",
+        "pitch": "bright",
+        "volume": "firm",
+        "contour": "statement",
+        "emphasis": "content_words",
+        "addWords": false
+      }
+    },
+    {
+      "id": "calm",
+      "category": "delivery",
+      "labelKey": "cues.calm",
+      "summary": "Steady, soft, unhurried — grounded composure.",
+      "engine": {
+        "kind": "sticky_delivery",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "soft_period"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Lower energy; keep composure.",
+          "Slightly slower pace than neutral.",
+          "Smooth pitch with gentle, even volume.",
+          "Warm breath support without whispering."
+        ],
+        "dont": [
+          "Do not sound bored, sleepy, or monotone-dead.",
+          "Do not whisper or swallow endings.",
+          "Do not rush any syllable."
+        ],
+        "instruction": "DELIVERY [calm]: Steady, soft, unhurried. Slightly slower than neutral. Smooth pitch, even volume, composed. Not sleepy. Not whispered. Clear endings. Speak only the script."
+      },
+      "prosody": {
+        "energy": "low",
+        "pace": "slow",
+        "pitch": "neutral",
+        "volume": "soft",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "firm",
+      "category": "delivery",
+      "labelKey": "cues.firm",
+      "summary": "Confident, decisive, authoritative clarity.",
+      "engine": {
+        "kind": "sticky_delivery",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "ensure_period"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Speak with confident, decisive weight.",
+          "Solid grounded pitch; controlled pace.",
+          "Strong consonant attacks; clean phrase endings.",
+          "Project certainty without aggression."
+        ],
+        "dont": [
+          "Do not yell or sound angry.",
+          "Do not trail off.",
+          "Do not add hedging softness."
+        ],
+        "instruction": "DELIVERY [firm]: Confident, clear, authoritative. Grounded pitch. Controlled pace. Strong consonants. Clean stops. Assertive, never angry or shouted. Speak only the script."
+      },
+      "prosody": {
+        "energy": "high",
+        "pace": "neutral",
+        "pitch": "low",
+        "volume": "firm",
+        "contour": "statement",
+        "emphasis": "content_words",
+        "addWords": false
+      }
+    },
+    {
+      "id": "warm",
+      "category": "delivery",
+      "labelKey": "cues.warm",
+      "summary": "Friendly, gentle, inviting closeness.",
+      "engine": {
+        "kind": "sticky_delivery",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "soft_period"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Add friendly, gentle warmth.",
+          "Slightly softer volume than firm; inviting tone.",
+          "Rounder vowels; kind contour on key words.",
+          "Keep clarity high."
+        ],
+        "dont": [
+          "Do not become syrupy, baby-talk, or flirtatious.",
+          "Do not mumble.",
+          "Do not over-act sentimentality."
+        ],
+        "instruction": "DELIVERY [warm]: Friendly, gentle, inviting. Softened edges, kind contour, clear diction. Not syrupy. Not baby-talk. Speak only the script."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "bright",
+        "volume": "soft",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "quiet",
+      "category": "delivery",
+      "labelKey": "cues.quiet",
+      "summary": "Intimate soft-spoken delivery — still fully audible and clear.",
+      "engine": {
+        "kind": "sticky_delivery",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "soft_period"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Lower volume to intimate soft-spoken level.",
+          "Keep every word intelligible.",
+          "Closer mic feel; controlled breath.",
+          "Gentle pace."
+        ],
+        "dont": [
+          "Do not become inaudible or breathy-noise dominant.",
+          "Do not ASMR-whisper into distortion.",
+          "Do not drop consonants."
+        ],
+        "instruction": "DELIVERY [quiet]: Intimate soft-spoken. Lower volume but fully intelligible. Controlled breath. Clear consonants. Not inaudible. Not noisy whisper. Speak only the script."
+      },
+      "prosody": {
+        "energy": "low",
+        "pace": "slow",
+        "pitch": "narrow",
+        "volume": "intimate",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "urgent",
+      "category": "delivery",
+      "labelKey": "cues.urgent",
+      "summary": "Pressing, insistent urgency — quick without panic garble.",
+      "engine": {
+        "kind": "sticky_delivery",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "ensure_exclamation"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Increase pace and insistence immediately.",
+          "Forward momentum; clipped but clear phrasing.",
+          "Heighten intensity; keep pitch purposeful.",
+          "Stress time-critical words."
+        ],
+        "dont": [
+          "Do not panic-scream.",
+          "Do not smash words together into unintelligibility.",
+          "Do not add extra alarm words."
+        ],
+        "instruction": "DELIVERY [urgent]: Pressing and insistent. Faster pace with forward drive. Intensity up; still fully clear. No screaming. No added words. Speak only the script."
+      },
+      "prosody": {
+        "energy": "urgent",
+        "pace": "fast",
+        "pitch": "bright",
+        "volume": "firm",
+        "contour": "emphatic",
+        "emphasis": "time_critical",
+        "addWords": false
+      }
+    },
+    {
+      "id": "plain",
+      "category": "shape",
+      "labelKey": "cues.plain",
+      "summary": "Default line shape — statement contour, no special inflection.",
+      "engine": {
+        "kind": "sticky_shape",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "none"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Use a natural statement contour.",
+          "Fall or settle gently at the end of the phrase unless delivery overrides energy."
+        ],
+        "dont": [
+          "Do not force a question rise.",
+          "Do not over-punch every word.",
+          "Do not wrap the line as an aside."
+        ],
+        "instruction": "SHAPE [plain]: Natural statement contour. Neutral ending. No forced question rise. No theatrical aside. Speak only the script."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "neutral",
+        "volume": "neutral",
+        "contour": "statement",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "question",
+      "category": "shape",
+      "labelKey": "cues.question",
+      "summary": "Rising curious inflection — the line must sound like a question.",
+      "engine": {
+        "kind": "sticky_shape",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "ensure_question_mark"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "End with a clear rising question contour.",
+          "Sound genuinely curious or seeking confirmation.",
+          "Keep the rise on the final content word / syllable."
+        ],
+        "dont": [
+          "Do not flatten the ending.",
+          "Do not sound accusatory unless delivery is firm/urgent.",
+          "Do not add the spoken word question."
+        ],
+        "instruction": "SHAPE [question]: This line IS a question. Mandatory rising terminal inflection on the final content word. Curious, seeking. Never flatten the ending into a statement. Speak only the script."
+      },
+      "prosody": {
+        "energy": "neutral",
+        "pace": "neutral",
+        "pitch": "bright",
+        "volume": "neutral",
+        "contour": "rising_terminal",
+        "emphasis": "none",
+        "addWords": false
+      }
+    },
+    {
+      "id": "stress",
+      "category": "shape",
+      "labelKey": "cues.stress",
+      "summary": "Emphatic punch — stress the key content words hard.",
+      "engine": {
+        "kind": "sticky_shape",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "ensure_exclamation"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Emphasize key content words with clear stress.",
+          "Slightly longer and louder on stressed words.",
+          "Punch meaning without shouting every syllable."
+        ],
+        "dont": [
+          "Do not stress function words (the, a, and) unless they carry meaning.",
+          "Do not shout the entire line at equal volume.",
+          "Do not add extra words for emphasis."
+        ],
+        "instruction": "SHAPE [stress]: Emphatic. Punch key content words with clear lexical stress — slightly longer and louder. Do not shout every syllable equally. Do not stress filler words. Speak only the script."
+      },
+      "prosody": {
+        "energy": "high",
+        "pace": "neutral",
+        "pitch": "bright",
+        "volume": "firm",
+        "contour": "emphatic",
+        "emphasis": "content_words",
+        "addWords": false
+      }
+    },
+    {
+      "id": "aside",
+      "category": "shape",
+      "labelKey": "cues.aside",
+      "summary": "Parenthetical aside — quieter, slightly narrower, then return.",
+      "engine": {
+        "kind": "sticky_shape",
+        "millis": null,
+        "sticky": true,
+        "textEffect": "wrap_parentheses"
+      },
+      "model": {
+        "priority": "mandatory",
+        "do": [
+          "Speak as a quieter parenthetical aside.",
+          "Slightly narrower pitch range and softer volume than surrounding lines.",
+          "Lean in confidentially, then release."
+        ],
+        "dont": [
+          "Do not become inaudible.",
+          "Do not exaggerate cartoon whispering.",
+          "Do not say the word aside."
+        ],
+        "instruction": "SHAPE [aside]: Parenthetical aside. Softer volume, narrower pitch, confidential lean-in. Still fully intelligible. Not cartoon whisper. Speak only the script."
+      },
+      "prosody": {
+        "energy": "low",
+        "pace": "slow",
+        "pitch": "narrow",
+        "volume": "intimate",
+        "contour": "aside",
+        "emphasis": "none",
+        "addWords": false
+      }
+    }
+  ]
+}

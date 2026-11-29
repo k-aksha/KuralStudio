@@ -23,16 +23,19 @@ def target_triple() -> str:
 def main() -> None:
     root = Path(__file__).resolve().parent
     project = root.parent
+    venv_python = root / ".venv" / "bin" / "python"
+    python = str(venv_python if venv_python.is_file() else Path(sys.executable))
     output = project / "src-tauri" / "binaries"
     output.mkdir(parents=True, exist_ok=True)
     name = f"tts-engine-{target_triple()}"
     work = root / "build"
     command = [
-        sys.executable,
+        python,
         "-m",
         "PyInstaller",
-        "--onefile",
+        "--noconfirm",
         "--clean",
+        "--onefile",
         "--name",
         name,
         "--distpath",
@@ -49,17 +52,42 @@ def main() -> None:
         "torchaudio",
         "--hidden-import",
         "numpy",
+        "--hidden-import",
+        "f5_tts",
+        "--hidden-import",
+        "vocos",
+        "--hidden-import",
+        "pydub",
+        "--hidden-import",
+        "safetensors",
+        "--hidden-import",
+        "einops",
+        "--hidden-import",
+        "ema_pytorch",
+        "--hidden-import",
+        "librosa",
+        "--hidden-import",
+        "omegaconf",
         "--collect-all",
         "transformers",
+        "--collect-all",
+        "f5_tts",
+        "--collect-all",
+        "vocos",
         "--collect-submodules",
         "transformers",
         str(root / "tts_worker.py"),
     ]
+    print("Running:", " ".join(command))
     subprocess.check_call(command)
     binary = output / name
     if platform.system() == "Windows":
         binary = binary.with_suffix(".exe")
+    if platform.system() == "Darwin":
+        subprocess.check_call(["chmod", "+x", str(binary)])
+        subprocess.check_call(["codesign", "-s", "-", "--force", str(binary)])
     print(f"Wrote {binary}")
+    print("Note: model weights stay in Application Support; this binary is the engine only.")
 
 
 if __name__ == "__main__":

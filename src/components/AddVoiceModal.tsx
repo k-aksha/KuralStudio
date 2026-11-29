@@ -97,66 +97,85 @@ export function AddVoiceModal() {
           : t("voice.optimal", { seconds });
 
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center bg-black/60 px-6">
-      <section className="w-full max-w-lg border border-white/10 bg-[#171812] p-6">
-        <h2 className="text-xl font-medium">{t("voice.add")}</h2>
-        <label className="mt-5 block text-xs uppercase tracking-[0.16em] text-parchment/50">
-          {t("voice.name")}
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            className="mt-2 w-full border border-white/10 bg-ink px-3 py-3 text-sm normal-case tracking-normal text-parchment outline-none"
-          />
-        </label>
-        <label className="mt-4 block text-xs uppercase tracking-[0.16em] text-parchment/50">
-          {t("voice.language")}
-          <select
-            value={scriptLanguage}
-            onChange={(event) =>
-              setScriptLanguage(event.target.value as (typeof SCRIPT_LANGUAGES)[number]["id"])
-            }
-            className="mt-2 w-full border border-white/10 bg-ink px-3 py-3 text-sm normal-case tracking-normal text-parchment outline-none"
-          >
-            {SCRIPT_LANGUAGES.map((item) => (
-              <option key={item.id} value={item.id}>
-                {t(item.label)}
-              </option>
-            ))}
-          </select>
-        </label>
+    <div className="absolute inset-0 z-40 grid place-items-center bg-black/70 px-6 backdrop-blur-sm">
+      <section className="ks-card w-full max-w-lg p-6">
+        <h2 className="text-xl font-semibold tracking-tight">{t("voice.add")}</h2>
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <label className="ks-label block">
+            {t("voice.name")}
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="ks-input mt-2 normal-case tracking-normal"
+            />
+          </label>
+          <label className="ks-label block">
+            {t("voice.language")}
+            <select
+              value={scriptLanguage}
+              onChange={(event) =>
+                setScriptLanguage(event.target.value as (typeof SCRIPT_LANGUAGES)[number]["id"])
+              }
+              className="ks-input mt-2 normal-case tracking-normal"
+            >
+              {SCRIPT_LANGUAGES.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {t(item.label)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <button
           type="button"
           onClick={() => void chooseFile()}
-          className="mt-4 w-full border border-dashed border-gold/40 px-4 py-8 text-sm normal-case tracking-normal text-parchment/80"
+          className="mt-4 w-full rounded-card border border-dashed border-gold/40 bg-gold/[0.04] px-4 py-8 text-sm normal-case tracking-normal text-parchment/80 transition hover:bg-gold/10"
         >
           {path ? path.split("/").pop() : t("voice.drop")}
         </button>
+        <div className="mt-3 rounded-xl border border-white/[0.06] bg-elev/60 px-3 py-3">
+          <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted">
+            {t("voice.timingTitle")}
+          </p>
+          <p className="mt-2 text-sm leading-relaxed text-parchment/70">{t("voice.timingBody")}</p>
+          <ul className="mt-2 space-y-1 text-xs leading-relaxed text-muted">
+            <li>{t("voice.timingIdeal")}</li>
+            <li>{t("voice.timingMin")}</li>
+            <li>{t("voice.timingTips")}</li>
+          </ul>
+        </div>
         {quality ? (
-          <p className={`mt-3 text-sm ${report?.isValid ? "text-[#b7d7a8]" : "text-[#e0a0a0]"}`}>{quality}</p>
+          <p className={`mt-3 text-sm ${report?.isValid ? "text-success" : "text-danger"}`}>
+            {quality}
+          </p>
         ) : null}
         {report?.warnings.map((warning) => (
-          <p key={warning} className="mt-1 text-xs text-[#e2c27a]">
+          <p key={warning} className="mt-1 text-xs text-gold-soft">
             {warning}
           </p>
         ))}
-        <label className="mt-4 block text-xs uppercase tracking-[0.16em] text-parchment/50">
+        <label className="ks-label mt-4 block">
           {t("voice.transcript")}
           <textarea
             value={refText}
             onChange={(event) => setRefText(event.target.value)}
             rows={3}
-            className="mt-2 w-full border border-white/10 bg-ink px-3 py-3 text-sm normal-case tracking-normal text-parchment outline-none"
+            className="ks-input mt-2 normal-case tracking-normal"
           />
         </label>
         <div className="mt-5 flex justify-end gap-3">
-          <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 text-sm text-parchment/70">
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="px-4 py-2 text-sm text-muted transition hover:text-parchment"
+          >
             {t("settings.close")}
           </button>
           <button
             type="button"
             disabled={saving || !report?.isValid || !name.trim() || !refText.trim()}
             onClick={() => void save()}
-            className="bg-gold px-4 py-2 text-sm text-ink disabled:opacity-40"
+            className="ks-btn-primary !px-4 !py-2"
           >
             {saving ? t("voice.preparing") : t("voice.save")}
           </button>

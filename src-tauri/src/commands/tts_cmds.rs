@@ -5,11 +5,12 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-use crate::audio;
+use crate::audio::{self, StitchPiece};
 use crate::db::NewGeneration;
+use crate::engine::cloud;
 use crate::error::AppError;
+use crate::harness::{prepare_script, RenderItem};
 use crate::state::AppState;
-use crate::tamil_text::prepare_tamil_text;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,12 +42,19 @@ pub async fn generate_speech(
     }
     let text = req.text.trim();
     if text.is_empty() {
-        return Err(AppError::io("Enter Tamil text to speak."));
+        return Err(AppError::io("Enter text to speak."));
     }
-    let model_path = settings.active_model_path.clone().ok_or(AppError::ModelNotInstalled)?;
-    let (model_state, _) = crate::downloader::inspect_directory(std::path::Path::new(&model_path));
-    if model_state != crate::downloader::ModelStatusState::Ready {
-        return Err(AppError::ModelNotInstalled);
+    let cloud = settings.tts_provider.is_cloud();
+    if !cloud {
+        let model_path = settings
+            .active_model_path
+            .clone()
+            .ok_or(AppError::ModelNotInstalled)?;
+        let (model_state, _) =
+            crate::downloader::inspect_directory(std::path::Path::new(&model_path));
+        if model_state != crate::downloader::ModelStatusState::Ready {
+            return Err(AppError::ModelNotInstalled);
+        }
     }
     let voice = state
         .db
@@ -54,93 +62,121 @@ pub async fn generate_speech(
         .ok_or_else(|| AppError::io("Choose a voice profile."))?;
     let job = state.jobs.try_begin().await?;
     let started = Instant::now();
-    let (normalized, chunks) = prepare_tamil_text(text, req.normalize_numbers);
-    if chunks.is_empty() {
-        return Err(AppError::io("Enter Tamil text to speak."));
+    let script = prepare_script(
+        text,
+        voice.script_language,
+        req.normalize_numbers,
+        settings.tanglish_assist,
+    );
+    if script.speak_count == 0 {
+        return Err(AppError::io("Enter text to speak."));
     }
-    let device = settings.compute_device.as_str();
-    if state.take_engine_reload() {
-        state.engine.unload().await?;
-    }
+    let total_chunks = script.speak_count as u32;
     let job_id = Uuid::new_v4().to_string();
-    emit_progress(
-        &app,
-        &job_id,
-        "loading_model",
-        0,
-        chunks.len() as u32,
-        2.0,
-    );
-    let _ = app.emit(
-        "engine-status",
-        crate::engine::EngineStatusEvent {
-            status: "loading".into(),
-            device: device.to_string(),
-        },
-    );
-    state
-        .engine
-        .ensure_loaded(std::path::Path::new(&model_path), device)
-        .await?;
-    let ready_device = state.engine.device_name();
-    let _ = app.emit(
-        "engine-status",
-        crate::engine::EngineStatusEvent {
-            status: "ready".into(),
-            device: ready_device,
-        },
-    );
+
+    if cloud {
+        emit_progress(&app, &job_id, "loading_model", 0, total_chunks, 2.0);
+        let _ = app.emit(
+            "engine-status",
+            crate::engine::EngineStatusEvent {
+                status: "ready".into(),
+                device: settings.tts_provider.as_str().into(),
+            },
+        );
+    } else {
+        let model_path = settings.active_model_path.clone().expect("checked above");
+        let device = settings.compute_device.as_str();
+        if state.take_engine_reload() {
+            state.engine.unload().await?;
+        }
+        emit_progress(&app, &job_id, "loading_model", 0, total_chunks, 2.0);
+        let _ = app.emit(
+            "engine-status",
+            crate::engine::EngineStatusEvent {
+                status: "loading".into(),
+                device: device.to_string(),
+            },
+        );
+        state
+            .engine
+            .ensure_loaded(std::path::Path::new(&model_path), device)
+            .await?;
+        let ready_device = state.engine.device_name();
+        let _ = app.emit(
+            "engine-status",
+            crate::engine::EngineStatusEvent {
+                status: "ready".into(),
+                device: ready_device,
+            },
+        );
+    }
 
     let mut chunk_paths = Vec::new();
     let result = async {
-        for (index, chunk) in chunks.iter().enumerate() {
+        let mut pieces = Vec::new();
+        let mut speak_index = 0usize;
+        for item in &script.items {
             if state.jobs.is_cancelled() {
                 return Err(AppError::GenerationCancelled);
             }
-            let path = state
-                .temp_dir()
-                .join(format!("{job_id}_chunk_{index:02}.wav"));
-            emit_progress(
-                &app,
-                &job_id,
-                "synthesizing",
-                index as u32 + 1,
-                chunks.len() as u32,
-                ((index as f64) / chunks.len() as f64) * 90.0 + 5.0,
-            );
-            state
-                .engine
-                .synthesize_chunk(chunk, std::path::Path::new(&voice.audio_path), &voice.ref_text, &path)
-                .await?;
-            if state.jobs.is_cancelled() {
-                let _ = std::fs::remove_file(&path);
-                return Err(AppError::GenerationCancelled);
+            match item {
+                RenderItem::Silence { millis } => {
+                    pieces.push(StitchPiece::Silence {
+                        samples: audio::silence_samples_for_ms(*millis),
+                    });
+                }
+                RenderItem::Speak { text: chunk, score } => {
+                    speak_index += 1;
+                    let path = state
+                        .temp_dir()
+                        .join(format!("{job_id}_chunk_{speak_index:02}.wav"));
+                    emit_progress(
+                        &app,
+                        &job_id,
+                        "synthesizing",
+                        speak_index as u32,
+                        total_chunks,
+                        ((speak_index as f64 - 1.0) / total_chunks.max(1) as f64) * 90.0 + 5.0,
+                    );
+                    if cloud {
+                        cloud::synthesize(&settings, score, &path).await?;
+                    } else {
+                        // Local IndicF5: silence stitch + text reshape only (no style API).
+                        state
+                            .engine
+                            .synthesize_chunk(
+                                chunk,
+                                std::path::Path::new(&voice.audio_path),
+                                &voice.ref_text,
+                                &path,
+                            )
+                            .await?;
+                    }
+                    if state.jobs.is_cancelled() {
+                        let _ = std::fs::remove_file(&path);
+                        return Err(AppError::GenerationCancelled);
+                    }
+                    chunk_paths.push(path.clone());
+                    pieces.push(StitchPiece::Wav(path));
+                    state.jobs.touch();
+                }
             }
-            chunk_paths.push(path);
-            state.jobs.touch();
         }
-        emit_progress(
-            &app,
-            &job_id,
-            "stitching",
-            chunks.len() as u32,
-            chunks.len() as u32,
-            96.0,
-        );
+        emit_progress(&app, &job_id, "stitching", total_chunks, total_chunks, 96.0);
         let output = state.outputs_dir().join(format!("{job_id}.wav"));
-        let duration = audio::stitch_wav_files(&chunk_paths, &output)?;
+        let duration = audio::stitch_pieces(&pieces, &output)?;
         for path in &chunk_paths {
             let _ = std::fs::remove_file(path);
         }
         let record = state.db.insert_generation(NewGeneration {
             voice_profile_id: voice.id.clone(),
             input_text: req.text.clone(),
-            normalized_text: normalized,
+            normalized_text: script.normalized.clone(),
             audio_path: output.to_string_lossy().to_string(),
             duration_sec: duration,
             generation_time_ms: started.elapsed().as_millis() as i64,
         })?;
-        emit_progress(&app, &job_id, "done", chunks.len() as u32, chunks.len() as u32, 100.0);
+        emit_progress(&app, &job_id, "done", total_chunks, total_chunks, 100.0);
         Ok(record)
     }
     .await;

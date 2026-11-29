@@ -17,30 +17,40 @@ pub async fn download_indicf5_model(
     app: AppHandle,
     state: State<'_, AppState>,
     token: Option<String>,
+    repo: Option<String>,
 ) -> Result<ModelStatus, AppError> {
     if state.download_active.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(AppError::DownloadFailed(
             "A model download is already running.".into(),
         ));
     }
+    let repo = downloader::normalize_hf_repo(
+        repo.as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(INDICF5_REPO),
+    )?;
     let typed = token.unwrap_or_default();
     let typed = typed.trim();
     if !typed.is_empty() {
         keychain::save_hf_token(typed)?;
     }
+    // Public repos can download with an empty token; gated repos need a Read token.
     let token = keychain::get_hf_token()?
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| {
-            AppError::io("Paste a Hugging Face Read token, then download the model.")
-        })?;
-    let dest = state.model_dir();
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let dest = state
+        .app_data
+        .join("models")
+        .join(repo.replace('/', "__"));
     let cancel = state.begin_download();
     state
         .download_active
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let app_for_progress = app.clone();
     let outcome = async {
-        let files = downloader::indicf5_files(&token).await?;
+        let files = downloader::hf_repo_files(&repo, &token).await?;
         if files.is_empty() {
             return Err(AppError::DownloadFailed(
                 "Hugging Face did not list any model files.".into(),
@@ -51,21 +61,29 @@ pub async fn download_indicf5_model(
             let _ = app_for_progress.emit("download-progress", &event);
         })
         .await?;
-        let vocos_dir = dest
-            .parent()
-            .map(|parent| parent.join("vocos"))
-            .unwrap_or_else(|| dest.join("vocos"));
-        downloader::download_files(
-            &client,
-            &downloader::vocos_files(),
-            &vocos_dir,
-            &token,
-            &cancel,
-            |event| {
-                let _ = app_for_progress.emit("download-progress", &event);
-            },
-        )
-        .await?;
+        if downloader::needs_vocos_companion(&repo) {
+            let vocos_dir = dest
+                .parent()
+                .map(|parent| parent.join("vocos"))
+                .unwrap_or_else(|| dest.join("vocos"));
+            downloader::download_files(
+                &client,
+                &downloader::vocos_files(),
+                &vocos_dir,
+                &token,
+                &cancel,
+                |event| {
+                    let _ = app_for_progress.emit("download-progress", &event);
+                },
+            )
+            .await?;
+        }
+        if !downloader::has_weights(&dest) {
+            return Err(AppError::DownloadFailed(
+                "That repo does not look like a voice checkpoint (need config.json and weights)."
+                    .into(),
+            ));
+        }
         let path = dest.to_string_lossy().to_string();
         let db = std::sync::Arc::clone(&state.db);
         tokio::task::spawn_blocking(move || {

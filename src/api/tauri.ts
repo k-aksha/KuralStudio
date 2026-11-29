@@ -10,6 +10,7 @@ import type {
   GenerationRecord,
   GenerationRequest,
   ModelStatus,
+  ProviderSecrets,
   VoiceProfile,
 } from "../types/ipc";
 
@@ -69,6 +70,26 @@ export function clearHfToken(): Promise<void> {
   return invoke("clear_hf_token");
 }
 
+export function getProviderSecrets(): Promise<ProviderSecrets> {
+  return invoke("get_provider_secrets");
+}
+
+export function saveOpenaiKey(token: string): Promise<void> {
+  return invoke("save_openai_key", { token });
+}
+
+export function clearOpenaiKey(): Promise<void> {
+  return invoke("clear_openai_key");
+}
+
+export function saveGeminiKey(token: string): Promise<void> {
+  return invoke("save_gemini_key", { token });
+}
+
+export function clearGeminiKey(): Promise<void> {
+  return invoke("clear_gemini_key");
+}
+
 export function openModelPage(): Promise<void> {
   return invoke("open_model_page");
 }
@@ -77,8 +98,11 @@ export function getModelStatus(): Promise<ModelStatus> {
   return invoke("get_model_status");
 }
 
-export function downloadIndicf5Model(token?: string): Promise<ModelStatus> {
-  return invoke("download_indicf5_model", { token: token?.trim() || null });
+export function downloadIndicf5Model(token?: string, repo?: string): Promise<ModelStatus> {
+  return invoke("download_indicf5_model", {
+    token: token?.trim() || null,
+    repo: repo?.trim() || null,
+  });
 }
 
 export function cancelModelDownload(): Promise<void> {

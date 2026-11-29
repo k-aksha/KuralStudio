@@ -4,12 +4,38 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Noto Sans Tamil"', '"Tamil Sangam MN"', "system-ui", "sans-serif"],
+        sans: [
+          '"Plus Jakarta Sans"',
+          '"Noto Sans Tamil"',
+          '"Noto Sans Devanagari"',
+          '"Noto Sans Kannada"',
+          '"Noto Sans Malayalam"',
+          '"Noto Sans Telugu"',
+          '"Tamil Sangam MN"',
+          "system-ui",
+          "sans-serif",
+        ],
       },
       colors: {
-        ink: "#12130f",
-        parchment: "#f4f0e6",
-        gold: "#d6a15c",
+        ink: "#0B0B0B",
+        surface: "#141414",
+        panel: "#1A1A1A",
+        elev: "#222222",
+        parchment: "#F4F4F5",
+        muted: "#8B8B8B",
+        line: "#2A2A2A",
+        gold: "#FF6B00",
+        "gold-soft": "#FF8A33",
+        success: "#3DDC97",
+        danger: "#FF5C5C",
+      },
+      boxShadow: {
+        glow: "0 0 24px rgba(255, 107, 0, 0.28)",
+        card: "0 8px 32px rgba(0, 0, 0, 0.45)",
+      },
+      borderRadius: {
+        card: "12px",
+        pill: "999px",
       },
     },
   },

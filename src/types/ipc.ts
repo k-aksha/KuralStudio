@@ -63,13 +63,28 @@ export interface GenerationRecord {
   createdAt: string;
 }
 
+export type TtsProvider = "local" | "openai" | "gemini" | "ollama";
+
 export interface AppSettings {
   consentAccepted: boolean;
   computeDevice: "auto" | "mps" | "cpu";
   idleUnloadMinutes: number;
-  uiLanguage: "en" | "ta";
+  uiLanguage: "en" | "ta" | "hi" | "kn" | "ml" | "te";
   normalizeNumbers: boolean;
+  tanglishAssist: boolean;
+  ttsProvider: TtsProvider;
+  openaiVoice: string;
+  geminiVoice: string;
+  ollamaHost: string;
+  ollamaModel: string;
+  ollamaVoice: string;
   activeModelPath: string | null;
+}
+
+export interface ProviderSecrets {
+  hasHfToken: boolean;
+  hasOpenaiKey: boolean;
+  hasGeminiKey: boolean;
 }
 
 export interface AppError {
