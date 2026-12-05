@@ -18,6 +18,8 @@ export interface DownloadProgressEvent {
   totalBytes: number;
   overallPercent: number;
   speedBytesPerSec: number;
+  phase?: "downloading" | "retrying" | "verifying";
+  retryInSecs?: number;
 }
 
 export interface StyleRef {
@@ -120,4 +122,51 @@ export interface DictationStatus {
   modelName: string;
   installedSizeBytes: number;
   downloadSizeBytes: number;
+}
+
+export type HfAccessStatus =
+  | "ok"
+  | "noToken"
+  | "badFormat"
+  | "invalid"
+  | "needsTerms"
+  | "needsGatedScope"
+  | "emailUnverified"
+  | "offline";
+
+export interface HfAccess {
+  status: HfAccessStatus;
+  userName: string | null;
+  message: string;
+}
+
+export interface PreflightCheck {
+  id: "platform" | "memory" | "disk";
+  level: "ok" | "warn" | "block";
+  message: string;
+}
+
+export interface Preflight {
+  os: string;
+  osVersion: string;
+  arch: string;
+  ramBytes: number;
+  freeDiskBytes: number;
+  neededDiskBytes: number;
+  checks: PreflightCheck[];
+}
+
+export interface RuntimeStatus {
+  state: "missing" | "installing" | "ready" | "unsupported";
+  /** False when this build already includes the engine. */
+  needed: boolean;
+  runtimeId: string;
+  installedBytes: number;
+  downloadBytes: number;
+}
+
+export interface RuntimeProgress {
+  stage: "python" | "packages" | "engine" | "check" | "done";
+  percent: number;
+  detail: string;
 }

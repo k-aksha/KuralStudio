@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,9 @@ pub struct SidecarEngine {
     tx: mpsc::Sender<ActorMsg>,
     loaded: Arc<AtomicBool>,
     device_used: Arc<Mutex<String>>,
+    /// Written after the first successful load of this app + runtime version,
+    /// so the UI can say "first time only" while the OS scans new files.
+    warm_marker: Option<PathBuf>,
 }
 
 impl SidecarEngine {
@@ -31,6 +35,7 @@ impl SidecarEngine {
         let device_used = Arc::new(Mutex::new(String::from("cpu")));
         let loaded_flag = Arc::clone(&loaded);
         let device_flag = Arc::clone(&device_used);
+        let warm_marker = app.path().app_data_dir().ok().map(|dir| super::warm_marker(&dir));
         tauri::async_runtime::spawn(async move {
             run_actor(app, rx, loaded_flag, device_flag).await;
         });
@@ -38,6 +43,7 @@ impl SidecarEngine {
             tx,
             loaded,
             device_used,
+            warm_marker,
         }
     }
 
@@ -70,6 +76,14 @@ impl TtsEngine for SidecarEngine {
             }
         }
         self.loaded.store(true, Ordering::SeqCst);
+        if let Some(marker) = &self.warm_marker {
+            if !marker.exists() {
+                if let Some(parent) = marker.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(marker, b"");
+            }
+        }
         Ok(())
     }
 
@@ -179,9 +193,16 @@ async fn run_actor(
     device_used: Arc<Mutex<String>>,
 ) {
     let mut live: Option<LiveProcess> = None;
+    // Calls that arrive while another is running wait here instead of
+    // failing (e.g. Generate pressed while the startup preload is loading).
+    let mut queued: VecDeque<ActorMsg> = VecDeque::new();
     loop {
-        let Some(message) = rx.recv().await else {
-            break;
+        let message = match queued.pop_front() {
+            Some(message) => message,
+            None => match rx.recv().await {
+                Some(message) => message,
+                None => break,
+            },
         };
         match message {
             ActorMsg::Call { body, reply } => {
@@ -194,7 +215,7 @@ async fn run_actor(
                         }
                     }
                 }
-                let result = drive_call(live.as_mut().unwrap(), &mut rx, body).await;
+                let result = drive_call(live.as_mut().unwrap(), &mut rx, &mut queued, body).await;
                 if result.is_err() {
                     live = None;
                     loaded.store(false, Ordering::SeqCst);
@@ -231,6 +252,7 @@ async fn run_actor(
 async fn drive_call(
     live: &mut LiveProcess,
     rx: &mut mpsc::Receiver<ActorMsg>,
+    queued: &mut VecDeque<ActorMsg>,
     body: Value,
 ) -> Result<Value, AppError> {
     let expected = body
@@ -278,8 +300,8 @@ async fn drive_call(
                     Some(ActorMsg::Cancel) => {
                         let _ = write_line(live, &json!({"id": "cancel", "cmd": "cancel"}));
                     }
-                    Some(ActorMsg::Call { reply, .. }) => {
-                        let _ = reply.send(Err(AppError::EngineBusy));
+                    Some(call @ ActorMsg::Call { .. }) => {
+                        queued.push_back(call);
                     }
                     Some(ActorMsg::Shutdown) | None => {
                         return Err(AppError::EngineCrashed("The voice engine stopped.".into()));
@@ -338,18 +360,47 @@ enum EngineLaunch {
     Script { python: PathBuf, script: PathBuf },
 }
 
-/// Which engine to start.
-///
-/// Release: the one-folder engine bundled under resources/tts-engine/.
-/// Debug: the live tts_worker.py in the dev venv (starts in ~1 s and picks up
-/// edits), unless KURAL_ENGINE=bundle asks for the built engine.
+/// Which engine to start, in order:
+/// 1. Debug builds: the live tts_worker.py in the dev venv (starts in ~1 s and
+///    picks up edits). `KURAL_ENGINE=bundle` or `=runtime` skips this.
+/// 2. An engine bundled in the app (the large offline installer).
+/// 3. The runtime installed on first launch, running the bundled worker script.
+/// 4. Otherwise the script with the system Python, which will fail to load
+///    and send the user back to setup.
 fn pick_engine(app: &AppHandle) -> EngineLaunch {
     let script = worker_script(app);
-    let python = worker_python(&script);
-    let prefer_bundle = std::env::var("KURAL_ENGINE").map(|v| v == "bundle").unwrap_or(false);
-    let dev_venv = python.is_absolute() && python.is_file();
-    if cfg!(debug_assertions) && dev_venv && !prefer_bundle {
+    if let Some(python) = dev_python(&script) {
         return EngineLaunch::Script { python, script };
+    }
+    if let Some(exe) = bundled_engine(app) {
+        return EngineLaunch::Bundle(exe);
+    }
+    if let Some(python) = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .and_then(|dir| crate::runtime::ready_python(&dir))
+    {
+        return EngineLaunch::Script { python, script };
+    }
+    EngineLaunch::Script {
+        python: worker_python(&script),
+        script,
+    }
+}
+
+fn dev_python(script: &Path) -> Option<PathBuf> {
+    let forced = std::env::var("KURAL_ENGINE").unwrap_or_default();
+    if !cfg!(debug_assertions) || forced == "bundle" || forced == "runtime" {
+        return None;
+    }
+    let python = worker_python(script);
+    (python.is_absolute() && python.is_file()).then_some(python)
+}
+
+fn bundled_engine(app: &AppHandle) -> Option<PathBuf> {
+    if std::env::var("KURAL_ENGINE").unwrap_or_default() == "runtime" {
+        return None;
     }
     let exe_name = if cfg!(windows) { "tts-engine.exe" } else { "tts-engine" };
     let mut bundles = Vec::new();
@@ -362,10 +413,12 @@ fn pick_engine(app: &AppHandle) -> EngineLaunch {
             .join("tts-engine")
             .join(exe_name),
     );
-    if let Some(exe) = bundles.into_iter().find(|path| path.is_file()) {
-        return EngineLaunch::Bundle(exe);
-    }
-    EngineLaunch::Script { python, script }
+    bundles.into_iter().find(|path| path.is_file())
+}
+
+/// True when this build already has an engine and needs no first-run install.
+pub fn has_builtin_engine(app: &AppHandle) -> bool {
+    dev_python(&worker_script(app)).is_some() || bundled_engine(app).is_some()
 }
 
 fn ensure_ok(response: &Value) -> Result<(), AppError> {

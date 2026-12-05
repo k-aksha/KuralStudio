@@ -5,7 +5,11 @@ import {
   onDownloadProgress,
   onEngineStatus,
   onGenerationProgress,
+  onRuntimeProgress,
 } from "./api/tauri";
+import { Loader2 } from "lucide-react";
+import { translate } from "./i18n";
+import { runtimeReady, useSetupStore } from "./store/useSetupStore";
 import { AddVoiceModal } from "./components/AddVoiceModal";
 import { AudioPlayer } from "./components/AudioPlayer";
 import { BootSplash } from "./components/BootSplash";
@@ -36,10 +40,17 @@ export default function App() {
   const setDictationDownload = useAppStore((state) => state.setDictationDownload);
   const refreshDictation = useAppStore((state) => state.refreshDictation);
   const [setupDone, setSetupDone] = useState(isSetupDone);
+  const runtime = useSetupStore((state) => state.runtime);
+  const engineStatus = useSetupStore((state) => state.engineStatus);
+  const firstEngineLoad = useSetupStore((state) => state.firstEngineLoad);
+  const refreshSetup = useSetupStore((state) => state.refresh);
+  const setEngineStatus = useSetupStore((state) => state.setEngineStatus);
+  const setRuntimeProgress = useSetupStore((state) => state.setRuntimeProgress);
 
   useEffect(() => {
     void bootstrap();
-  }, [bootstrap]);
+    void refreshSetup();
+  }, [bootstrap, refreshSetup]);
 
   useEffect(() => {
     document.documentElement.lang = settings?.uiLanguage ?? "en";
@@ -53,16 +64,19 @@ export default function App() {
       stops.push(stop),
     );
     void onGenerationProgress((event) => setGeneration(event)).then((stop) => stops.push(stop));
-    void onEngineStatus(() => undefined).then((stop) => stops.push(stop));
+    void onEngineStatus((event) => setEngineStatus(event.status)).then((stop) => stops.push(stop));
+    void onRuntimeProgress((event) => setRuntimeProgress(event)).then((stop) => stops.push(stop));
     return () => {
       for (const stop of stops) stop();
     };
-  }, [setDownload, setGeneration, setDictationDownload]);
+  }, [setDownload, setGeneration, setDictationDownload, setEngineStatus, setRuntimeProgress]);
 
   const consented = settings?.consentAccepted === true;
   const modelReady = model?.state === "ready";
   const cloudReady = Boolean(settings?.ttsProvider && settings.ttsProvider !== "local");
-  const engineReady = modelReady || cloudReady;
+  // Local speech needs both the voice model and the engine runtime.
+  const engineReady = (modelReady && runtimeReady(runtime)) || cloudReady;
+  const t = (path: string) => translate(settings?.uiLanguage ?? "en", path);
   const showStudio = consented && (preview || engineReady) && !settingsOpen;
   // First run: the setup guide stays up until the user finishes it, even after
   // the voice engine is in, so dictation and "enable a voice" are not missed.
@@ -83,6 +97,15 @@ export default function App() {
         >
           {notice}
         </button>
+      ) : null}
+      {engineStatus === "loading" && !cloudReady ? (
+        <div
+          className="relative z-[70] flex shrink-0 items-center gap-2 border-b border-white/[0.06] bg-gold/[0.06] px-5 py-2 text-xs text-parchment/80"
+          aria-live="polite"
+        >
+          <Loader2 size={12} className="animate-spin text-gold" />
+          {firstEngineLoad ? t("setup.engineLoadingFirst") : t("setup.engineLoading")}
+        </div>
       ) : null}
       {!settings ? <BootSplash /> : null}
       {showStudio ? (

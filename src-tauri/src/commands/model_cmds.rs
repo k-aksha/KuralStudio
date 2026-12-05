@@ -4,6 +4,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::downloader::{self, ModelStatus, ModelStatusState, INDICF5_REPO};
 use crate::error::AppError;
+use crate::hf_access;
 use crate::keychain;
 use crate::state::AppState;
 
@@ -45,11 +46,19 @@ pub async fn download_indicf5_model(
         .join("models")
         .join(repo.replace('/', "__"));
     let cancel = state.begin_download();
+    let _awake = crate::keep_awake::KeepAwake::start();
     state
         .download_active
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let app_for_progress = app.clone();
     let outcome = async {
+        // Catch a wrong token or unaccepted terms now, with a precise message,
+        // rather than a vague failure partway through.
+        if repo.eq_ignore_ascii_case(INDICF5_REPO) {
+            if let Some(error) = hf_access::into_error(&hf_access::check(&token).await) {
+                return Err(error);
+            }
+        }
         let files = downloader::hf_repo_files(&repo, &token).await?;
         if files.is_empty() {
             return Err(AppError::DownloadFailed(
@@ -68,7 +77,7 @@ pub async fn download_indicf5_model(
                 .unwrap_or_else(|| dest.join("vocos"));
             downloader::download_files(
                 &client,
-                &downloader::vocos_files(),
+                &downloader::vocos_files(&token).await?,
                 &vocos_dir,
                 &token,
                 &cancel,
@@ -101,8 +110,26 @@ pub async fn download_indicf5_model(
     state
         .download_active
         .store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Err(error) = &outcome {
+        if !matches!(error, AppError::DownloadCancelled) {
+            state.note_error("voice model download", &error.to_string());
+        }
+    }
     outcome?;
     status_for(&state)
+}
+
+/// Check a token (the typed one, else the saved one) against IndicF5 without
+/// saving it or downloading anything.
+#[tauri::command]
+pub async fn check_hf_access(token: Option<String>) -> Result<hf_access::HfAccess, AppError> {
+    let typed = token.unwrap_or_default();
+    let token = if typed.trim().is_empty() {
+        keychain::get_hf_token()?.unwrap_or_default()
+    } else {
+        typed
+    };
+    Ok(hf_access::check(&token).await)
 }
 
 #[tauri::command]

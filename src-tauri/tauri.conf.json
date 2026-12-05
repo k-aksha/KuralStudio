@@ -44,7 +44,7 @@
     ],
     "resources": {
       "../sidecar/tts_worker.py": "tts_worker.py",
-      "binaries/tts-engine/": "tts-engine/"
+      "binaries/uv/": "uv/"
     },
     "macOS": {
       "entitlements": "./Entitlements.plist"

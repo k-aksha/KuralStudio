@@ -139,6 +139,17 @@ impl Drop for JobGuard<'_> {
     }
 }
 
+/// Exists once the engine has loaded at least once for this app and runtime
+/// version. Until then, the first load can take minutes (the OS scans the
+/// freshly installed engine files) and the UI says so.
+pub fn warm_marker(app_data: &Path) -> PathBuf {
+    app_data.join("cache").join(format!(
+        "engine-warm-{}-{}",
+        env!("CARGO_PKG_VERSION"),
+        crate::runtime::runtime_id()
+    ))
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct EngineStatusEvent {
     pub status: String,

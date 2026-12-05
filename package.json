@@ -11,7 +11,12 @@
     "setup:engine": "bash sidecar/setup_engine.sh",
     "build:engine": "sidecar/.venv/bin/python sidecar/build_sidecar.py",
     "setup:engine:win": "powershell -ExecutionPolicy Bypass -File sidecar/setup_engine.ps1",
-    "build:engine:win": "sidecar\\.venv\\Scripts\\python.exe sidecar/build_sidecar.py"
+    "build:engine:win": "sidecar\\.venv\\Scripts\\python.exe sidecar/build_sidecar.py",
+    "fetch:uv": "python3 sidecar/fetch_uv.py",
+    "fetch:uv:win": "python sidecar/fetch_uv.py",
+    "lock:runtime": "bash sidecar/runtime/lock.sh",
+    "build:app": "tauri build",
+    "build:app:offline": "tauri build --config src-tauri/tauri.offline.conf.json"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

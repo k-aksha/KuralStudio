@@ -1,10 +1,18 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { CheckCircle2, Circle, Loader2 } from "lucide-react";
-import { cancelModelDownload, isTauri, openModelPage, toAppError } from "../api/tauri";
+import { AlertTriangle, CheckCircle2, Circle, Loader2, XCircle } from "lucide-react";
+import {
+  cancelModelDownload,
+  checkHfAccess,
+  getDiagnostics,
+  isTauri,
+  openModelPage,
+  toAppError,
+} from "../api/tauri";
 import { translate } from "../i18n";
 import { useAppStore } from "../store/useAppStore";
-import type { DownloadProgressEvent } from "../types/ipc";
+import { runtimeReady, useSetupStore } from "../store/useSetupStore";
+import type { DownloadProgressEvent, HfAccess, RuntimeProgress } from "../types/ipc";
 
 type SourceTab = "online" | "local";
 type StepState = "done" | "active" | "todo";
@@ -65,6 +73,19 @@ export function ModelSetupPanel({
   const [tab, setTab] = useState<SourceTab>("online");
   const [repo, setRepo] = useState("ai4bharat/IndicF5");
   const [hasTypedToken, setHasTypedToken] = useState(false);
+  const [access, setAccess] = useState<HfAccess | null>(null);
+  const [checking, setChecking] = useState(false);
+  const preflight = useSetupStore((state) => state.preflight);
+  const runtime = useSetupStore((state) => state.runtime);
+  const runtimeProgress = useSetupStore((state) => state.runtimeProgress);
+  const runtimeError = useSetupStore((state) => state.runtimeError);
+  const refreshSetup = useSetupStore((state) => state.refresh);
+  const installRuntime = useSetupStore((state) => state.installRuntime);
+  const cancelRuntime = useSetupStore((state) => state.cancelRuntime);
+
+  useEffect(() => {
+    void refreshSetup();
+  }, [refreshSetup]);
 
   const cloud = Boolean(settings?.ttsProvider && settings.ttsProvider !== "local");
   const engineReady = model?.state === "ready";
@@ -73,17 +94,45 @@ export function ModelSetupPanel({
   const dictationReady = dictationState === "ready";
   const dictationDownloading = dictationState === "downloading";
   const voiceReady = voices.length > 0;
-  const canContinue = engineReady || cloud;
+  const runtimeOk = runtimeReady(runtime);
+  const runtimeInstalling = runtime?.state === "installing" || runtimeProgress != null;
+  const showRuntimeStep = Boolean(runtime?.needed);
+  const blocked = preflight?.checks.some((check) => check.level === "block") ?? false;
+  const canContinue = (engineReady && runtimeOk) || cloud;
+  const offset = showRuntimeStep ? 1 : 0;
 
+  const stepRuntime: StepState = runtimeOk || cloud ? "done" : "active";
   const step1: StepState = engineReady || cloud ? "done" : "active";
   const step2: StepState = dictationReady ? "done" : canContinue ? "active" : "todo";
   const step3: StepState = voiceReady ? "done" : canContinue ? "active" : "todo";
+
+  async function onCheckToken() {
+    setChecking(true);
+    try {
+      setAccess(await checkHfAccess(readToken() || undefined));
+    } catch (error) {
+      setNotice(toAppError(error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function onCopyDiagnostics() {
+    try {
+      const report = await getDiagnostics();
+      await navigator.clipboard.writeText(report);
+      setNotice(t("setup.diagnosticsCopied"), "ok");
+    } catch (error) {
+      setNotice(toAppError(error).message);
+    }
+  }
 
   function readToken(): string {
     return (tokenRef.current?.value ?? "").replace(/\s+/g, "");
   }
 
   async function onDownload() {
+    setAccess(null);
     await startDownload(readToken() || undefined, repo.trim() || undefined);
   }
 
@@ -133,10 +182,96 @@ export function ModelSetupPanel({
           ) : null}
         </div>
 
+        {preflight && preflight.checks.some((check) => check.level !== "ok") ? (
+          <div className="mt-6 rounded-card border border-white/[0.08] px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="ks-label">{t("setup.preflightTitle")}</p>
+              <button
+                type="button"
+                onClick={() => void refreshSetup()}
+                className="text-xs text-muted transition hover:text-parchment"
+              >
+                {t("setup.preflightRecheck")}
+              </button>
+            </div>
+            <ul className="mt-3 space-y-2">
+              {preflight.checks
+                .filter((check) => check.level !== "ok")
+                .map((check) => (
+                  <li key={check.id} className="flex items-start gap-2 text-sm leading-relaxed">
+                    {check.level === "block" ? (
+                      <XCircle size={16} className="mt-0.5 shrink-0 text-danger" />
+                    ) : (
+                      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-gold" />
+                    )}
+                    <span className={check.level === "block" ? "text-[#ffb4b4]" : "text-parchment/80"}>
+                      {check.message}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ) : null}
+
         <ol className="mt-8 space-y-4">
-          {/* Step 1: IndicF5 */}
+          {showRuntimeStep ? (
+            <Step
+              number={1}
+              state={stepRuntime}
+              title={t("setup.runtimeTitle")}
+              badge={t("setup.required")}
+              status={
+                runtime?.state === "ready"
+                  ? t("setup.installed")
+                  : runtimeInstalling
+                    ? t("setup.runtimeInstalling")
+                    : t("setup.notInstalled")
+              }
+            >
+              {runtime?.state === "unsupported" ? (
+                <p>{t("setup.runtimeUnsupported")}</p>
+              ) : runtime?.state === "ready" ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="text-xs text-muted">{t("setup.runtimeRepairHint")}</p>
+                  <button
+                    type="button"
+                    disabled={runtimeInstalling}
+                    onClick={() => void installRuntime(true)}
+                    className="ks-btn-ghost !px-3 !py-1.5 text-xs"
+                  >
+                    {t("setup.runtimeRepair")}
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p>{t("setup.runtimeBody", { size: gb(runtime?.downloadBytes ?? 1_150_000_000) })}</p>
+                  <RuntimeBar progress={runtimeProgress} t={t} />
+                  {runtimeError ? <p className="text-xs text-[#ffb4b4]">{runtimeError}</p> : null}
+                  {runtimeInstalling ? (
+                    <>
+                      <p className="text-xs text-muted">{t("setup.runtimeKeepOpen")}</p>
+                      <button type="button" onClick={() => void cancelRuntime()} className="ks-btn-ghost">
+                        {t("model.cancel")}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => void installRuntime(false)}
+                      className="ks-btn-primary"
+                    >
+                      {t("setup.runtimeInstall", { size: gb(runtime?.downloadBytes ?? 1_150_000_000) })}
+                    </button>
+                  )}
+                </div>
+              )}
+            </Step>
+          ) : null}
+
+          {/* IndicF5 voice model */}
           <Step
-            number={1}
+            number={1 + offset}
             state={step1}
             title={t("setup.engineTitle")}
             badge={t("setup.required")}
@@ -195,7 +330,10 @@ export function ModelSetupPanel({
                         placeholder={t("setup.tokenPlaceholder")}
                         autoComplete="off"
                         spellCheck={false}
-                        onInput={() => setHasTypedToken(readToken().length > 0)}
+                        onInput={() => {
+                          setHasTypedToken(readToken().length > 0);
+                          setAccess(null);
+                        }}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") {
                             event.preventDefault();
@@ -205,7 +343,21 @@ export function ModelSetupPanel({
                         className="ks-input mt-2 tracking-normal"
                       />
                     </label>
-                    {model?.hasHfToken || hasTypedToken ? (
+                    {access ? (
+                      <p
+                        className={`flex items-start gap-1.5 text-xs leading-relaxed ${
+                          access.status === "ok" ? "text-success" : "text-[#ffb4b4]"
+                        }`}
+                        aria-live="polite"
+                      >
+                        {access.status === "ok" ? (
+                          <CheckCircle2 size={14} className="mt-px shrink-0" />
+                        ) : (
+                          <AlertTriangle size={14} className="mt-px shrink-0" />
+                        )}
+                        {access.message}
+                      </p>
+                    ) : model?.hasHfToken || hasTypedToken ? (
                       <p className="text-xs text-success">{t("model.tokenSaved")}</p>
                     ) : null}
                     <details className="text-xs text-muted">
@@ -220,18 +372,31 @@ export function ModelSetupPanel({
                     <Progress event={engineDownloading ? download : null} t={t} />
                     {engineDownloading ? (
                       <button type="button" onClick={() => void stopDownload()} className="ks-btn-ghost">
-                        {t("model.cancel")}
+                        {t("setup.pause")}
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={!repo.trim() || dictationDownloading}
-                        onClick={() => void onDownload()}
-                        className="ks-btn-primary"
-                      >
-                        {t("setup.engineDownload", { size: "1.4" })}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={checking || !isTauri() || (!hasTypedToken && !model?.hasHfToken)}
+                          onClick={() => void onCheckToken()}
+                          className="ks-btn-secondary"
+                        >
+                          {checking ? t("setup.tokenChecking") : t("setup.tokenCheck")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!repo.trim() || dictationDownloading || blocked}
+                          onClick={() => void onDownload()}
+                          className="ks-btn-primary"
+                        >
+                          {t("setup.engineDownload", { size: "1.4" })}
+                        </button>
+                      </div>
                     )}
+                    {showRuntimeStep && !runtimeOk && !engineDownloading ? (
+                      <p className="text-xs text-muted">{t("setup.needRuntimeFirst")}</p>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="mt-4 space-y-3">
@@ -261,7 +426,7 @@ export function ModelSetupPanel({
 
           {/* Step 2: Dictation */}
           <Step
-            number={2}
+            number={2 + offset}
             state={step2}
             title={t("setup.dictationTitle")}
             badge={t("setup.optional")}
@@ -284,7 +449,7 @@ export function ModelSetupPanel({
                 <Progress event={dictationDownloading ? dictationDownload : null} t={t} />
                 {dictationDownloading ? (
                   <button type="button" onClick={() => void cancelModelDownload()} className="ks-btn-ghost">
-                    {t("model.cancel")}
+                    {t("setup.pause")}
                   </button>
                 ) : (
                   <button
@@ -307,7 +472,7 @@ export function ModelSetupPanel({
 
           {/* Step 3: Enable a voice */}
           <Step
-            number={3}
+            number={3 + offset}
             state={step3}
             title={t("setup.voiceTitle")}
             badge={t("setup.requiredToGenerate")}
@@ -331,13 +496,24 @@ export function ModelSetupPanel({
         </ol>
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-5">
-          <p className="max-w-md text-xs leading-relaxed text-muted">
-            {!canContinue
-              ? t("setup.footerNeedEngine")
-              : voiceReady
-                ? t("setup.footerReady")
-                : t("setup.footerNoVoice")}
-          </p>
+          <div className="max-w-md space-y-2">
+            <p className="text-xs leading-relaxed text-muted">
+              {!canContinue
+                ? t("setup.footerNeedEngine")
+                : voiceReady
+                  ? t("setup.footerReady")
+                  : t("setup.footerNoVoice")}
+            </p>
+            {isTauri() ? (
+              <button
+                type="button"
+                onClick={() => void onCopyDiagnostics()}
+                className="text-xs text-muted underline-offset-2 transition hover:text-parchment hover:underline"
+              >
+                {t("setup.diagnostics")}
+              </button>
+            ) : null}
+          </div>
           <button type="button" disabled={!canContinue} onClick={finish} className="ks-btn-primary">
             {t("setup.openStudio")}
           </button>
@@ -399,17 +575,47 @@ function Progress({
   t: (path: string, vars?: Record<string, string | number>) => string;
 }) {
   if (!event) return null;
+  const phase = event.phase ?? "downloading";
   return (
     <div>
       <div className="ks-progress">
         <div className="ks-progress-fill" style={{ width: `${Math.min(100, event.overallPercent)}%` }} />
       </div>
-      <p className="mt-2 flex items-center gap-1.5 text-xs text-parchment/70">
+      <p
+        className={`mt-2 flex items-center gap-1.5 text-xs ${phase === "retrying" ? "text-gold" : "text-parchment/70"}`}
+        aria-live="polite"
+      >
         <Loader2 size={12} className="animate-spin" />
         {Math.floor(event.overallPercent)}%{" · "}
         {t("model.fileCounter", { current: event.fileIndex, total: event.totalFiles })}
         {" · "}
-        {t("model.speed", { speed: (event.speedBytesPerSec / (1024 * 1024)).toFixed(1) })}
+        {phase === "retrying"
+          ? t("setup.retrying", { secs: event.retryInSecs ?? 0 })
+          : phase === "verifying"
+            ? t("setup.verifying")
+            : t("model.speed", { speed: (event.speedBytesPerSec / (1024 * 1024)).toFixed(1) })}
+      </p>
+    </div>
+  );
+}
+
+function RuntimeBar({
+  progress,
+  t,
+}: {
+  progress: RuntimeProgress | null;
+  t: (path: string, vars?: Record<string, string | number>) => string;
+}) {
+  if (!progress) return null;
+  return (
+    <div>
+      <div className="ks-progress">
+        <div className="ks-progress-fill" style={{ width: `${Math.min(100, Math.max(2, progress.percent))}%` }} />
+      </div>
+      <p className="mt-2 flex items-center gap-1.5 text-xs text-parchment/70" aria-live="polite">
+        <Loader2 size={12} className="animate-spin" />
+        {Math.floor(progress.percent)}%{" · "}
+        {t(`setup.runtimeStage_${progress.stage}`)}
       </p>
     </div>
   );

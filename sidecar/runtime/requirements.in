@@ -1,0 +1,26 @@
+# Voice engine runtime installed on first launch (see src-tauri/src/runtime.rs).
+# Exact versions we tested. Regenerate the locks with: npm run lock:runtime
+# Training-only deps of f5_tts (wandb, accelerate, datasets, pyarrow, gradio)
+# are deliberately left out; tts_worker.py stubs the trainer module.
+torch==2.15.0
+torchaudio==2.11.1
+transformers==4.49.0
+tokenizers==0.21.4
+numpy==2.5.5
+scipy==1.17.1
+soundfile==0.14.0
+safetensors==0.8.0
+huggingface-hub==0.36.2
+librosa==0.11.0
+pydub==0.25.1
+vocos==0.1.0
+encodec==0.1.1
+einops==0.8.2
+ema-pytorch==0.8.3
+omegaconf==2.3.1
+x-transformers==2.32.1
+torchdiffeq==0.2.5
+jieba==0.42.1
+pypinyin==0.55.0
+tqdm==4.70.1
+matplotlib==3.11.2

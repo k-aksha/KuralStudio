@@ -15,6 +15,8 @@ use crate::state::AppState;
 
 /// Best open model for Indic speech that still runs well on a laptop.
 pub const DICTATION_REPO: &str = "openai/whisper-large-v3-turbo";
+/// Commit we tested; downloads are checked against its published hashes.
+const DICTATION_REVISION: &str = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9";
 /// Shown before download; the real total comes from Hugging Face.
 pub const DICTATION_APPROX_BYTES: u64 = 1_625_000_000;
 const MAX_AUDIO_BYTES: usize = 40 * 1024 * 1024; // ~20 minutes of 16 kHz mono
@@ -72,14 +74,12 @@ pub async fn download_dictation_model(
     }
     let dest = dictation_dir(&state);
     let cancel = state.begin_download();
+    let _awake = crate::keep_awake::KeepAwake::start();
     state.download_active.store(true, Ordering::SeqCst);
     state.dictation_downloading.store(true, Ordering::SeqCst);
     let outcome = async {
-        let files: Vec<_> = downloader::hf_repo_files(DICTATION_REPO, "")
-            .await?
-            .into_iter()
-            .filter(|file| wanted(&file.relative_path))
-            .collect();
+        let files =
+            downloader::hf_repo_files_at(DICTATION_REPO, "", DICTATION_REVISION, wanted).await?;
         if !files.iter().any(|file| file.relative_path.ends_with("model.safetensors")) {
             return Err(AppError::DownloadFailed(
                 "Hugging Face did not list the dictation model weights.".into(),
@@ -96,6 +96,11 @@ pub async fn download_dictation_model(
     state.finish_download();
     state.dictation_downloading.store(false, Ordering::SeqCst);
     state.download_active.store(false, Ordering::SeqCst);
+    if let Err(error) = &outcome {
+        if !matches!(error, AppError::DownloadCancelled) {
+            state.note_error("dictation download", &error.to_string());
+        }
+    }
     outcome?;
     Ok(status_for(&state))
 }

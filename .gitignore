@@ -16,3 +16,5 @@ release/*.dmg
 *.log
 .env
 .env.*
+src-tauri/binaries/uv/*
+!src-tauri/binaries/uv/.gitkeep

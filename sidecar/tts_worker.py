@@ -223,12 +223,41 @@ def disable_torch_compile() -> None:
     _TORCH_PATCHED = True
 
 
+def stub_f5_training() -> None:
+    """f5_tts.model imports its Trainer (wandb, accelerate, datasets) on load.
+
+    We only run inference, and the first-run runtime leaves those heavy
+    training packages out, so register empty stand-ins before IndicF5's model
+    code imports f5_tts. Harmless where the real packages are installed.
+    """
+    import types
+
+    if "f5_tts.model.trainer" in sys.modules:
+        return
+    try:
+        import wandb  # noqa: F401  (full dev install: nothing to stub)
+        import datasets  # noqa: F401
+        import accelerate  # noqa: F401
+
+        return
+    except Exception:
+        pass
+    trainer = types.ModuleType("f5_tts.model.trainer")
+    trainer.Trainer = None
+    dataset = types.ModuleType("f5_tts.model.dataset")
+    dataset.DynamicBatchSampler = None
+    dataset.collate_fn = None
+    sys.modules["f5_tts.model.trainer"] = trainer
+    sys.modules["f5_tts.model.dataset"] = dataset
+
+
 def prepare_runtime() -> None:
     """Apply audio + torch patches before any model import."""
     if not _TORCH_PATCHED:
         disable_torch_compile()
     if not _AUDIO_PATCHED:
         install_soundfile_audio()
+    stub_f5_training()
 
 
 def load_local_weights(model, model_dir: str) -> None:
@@ -409,6 +438,21 @@ def fade_in(audio, sample_rate: int, fade_ms: int = 12):
     return out
 
 
+def _indicf5_hooks():
+    """IndicF5's forward(text, ref_audio_path, ref_text) takes no speed or cfg.
+    It reads speed from self.config.speed and calls f5_tts' infer_process,
+    which accepts cfg_strength. Return (config, module globals) when the
+    loaded model has that shape, else None."""
+    config = getattr(MODEL, "config", None)
+    forward = getattr(type(MODEL), "forward", None)
+    module_globals = getattr(forward, "__globals__", None)
+    if config is None or not hasattr(config, "speed") or not module_globals:
+        return None
+    if not callable(module_globals.get("infer_process")):
+        return None
+    return config, module_globals
+
+
 def run_inference(
     text: str,
     ref_audio_path: str,
@@ -416,9 +460,33 @@ def run_inference(
     speed: float = 1.0,
     cfg_strength: float = 2.0,
 ):
-    """Returns (audio, speed_applied_by_model)."""
+    """Returns (audio, speed_applied_by_model).
+
+    Speed must be applied by the model: F5 then spaces the speech out or
+    tightens it in the same voice. Resampling afterwards would also shift the
+    pitch (about 2 semitones at 0.88x / 1.14x) and sound like another speaker.
+    """
     if MODEL is None:
         raise RuntimeError("The Tamil voice model is not loaded.")
+    hooks = _indicf5_hooks()
+    if hooks is not None:
+        config, module_globals = hooks
+        original_speed = config.speed
+        original_infer = module_globals["infer_process"]
+
+        def infer_with_cfg(*args, **kwargs):
+            kwargs["cfg_strength"] = float(cfg_strength)
+            return original_infer(*args, **kwargs)
+
+        config.speed = float(speed)
+        module_globals["infer_process"] = infer_with_cfg
+        try:
+            return MODEL(text, ref_audio_path=ref_audio_path, ref_text=ref_text), True
+        finally:
+            config.speed = original_speed
+            module_globals["infer_process"] = original_infer
+
+    # Other checkpoints: try keyword arguments, then a plain call.
     base = dict(ref_audio_path=ref_audio_path, ref_text=ref_text)
     attempts = [
         (dict(base, speed=float(speed), cfg_strength=float(cfg_strength)), True),
@@ -447,13 +515,16 @@ def apply_post_fx(audio, speed: float = 1.0, post_gain: float = 1.0, stretch_spe
     out = np.asarray(audio, dtype=np.float32).reshape(-1)
     speed = float(speed) if speed and speed > 0 else 1.0
     gain = float(post_gain) if post_gain and post_gain > 0 else 1.0
-    # Resample only when the model ignored speed.
-    if stretch_speed and abs(speed - 1.0) > 0.02:
-        n = max(1, int(round(len(out) / speed)))
-        if n != len(out) and len(out) > 1:
-            x_old = np.linspace(0.0, 1.0, num=len(out), endpoint=False)
-            x_new = np.linspace(0.0, 1.0, num=n, endpoint=False)
-            out = np.interp(x_new, x_old, out).astype(np.float32)
+    # Only when the model could not apply speed itself. Time-stretch keeps
+    # the pitch, so the voice stays the speaker's own (plain resampling
+    # would shift it and sound like someone else).
+    if stretch_speed and abs(speed - 1.0) > 0.02 and len(out) > 2048:
+        try:
+            import librosa
+
+            out = librosa.effects.time_stretch(out, rate=speed).astype(np.float32)
+        except Exception as exc:
+            log(f"warning: kept original pace, time-stretch failed: {exc}")
     if abs(gain - 1.0) > 0.01:
         out = out * gain
         peak = float(np.max(np.abs(out))) if out.size else 0.0
@@ -647,6 +718,28 @@ def handle(message: dict) -> dict | None:
     raise RuntimeError("The voice engine received an unknown request.")
 
 
+def self_check() -> int:
+    """`tts_worker.py --self-check`: import everything inference needs and
+    print one JSON line. The app runs this after installing the runtime."""
+    try:
+        prepare_runtime()
+        import torch  # noqa: F401
+        import librosa  # noqa: F401
+        import scipy.signal  # noqa: F401
+        import soundfile  # noqa: F401
+        import vocos  # noqa: F401
+        import f5_tts.infer.utils_infer  # noqa: F401
+        from f5_tts.model import DiT  # noqa: F401
+        from transformers import AutoModel, WhisperForConditionalGeneration  # noqa: F401
+
+        reply({"ok": True, "torch": torch.__version__, "device": choose_device("auto")})
+        return 0
+    except Exception as exc:
+        log(traceback.format_exc())
+        reply({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:400]})
+        return 1
+
+
 def main() -> None:
     threading.Thread(target=read_stdin, daemon=True).start()
     while True:
@@ -685,6 +778,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if "--self-check" in sys.argv:
+        sys.exit(self_check())
     # Patch before the request loop so frozen imports never hit TorchCodec / JIT.
     try:
         prepare_runtime()

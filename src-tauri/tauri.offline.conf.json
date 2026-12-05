@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "../sidecar/tts_worker.py": "tts_worker.py",
+      "binaries/uv/": "uv/",
+      "binaries/tts-engine/": "tts-engine/"
+    }
+  }
+}

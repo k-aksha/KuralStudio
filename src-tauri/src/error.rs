@@ -55,7 +55,14 @@ impl AppError {
         Self::Db(message.into())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 401: the token itself is wrong, expired or revoked.
+    pub fn hf_token_invalid() -> Self {
+        Self::HfAuthFailed(
+            "Hugging Face did not accept this token. Create a new Read token at huggingface.co/settings/tokens and paste it again.".into(),
+        )
+    }
+
+    /// 403: the token is fine but has no access to the gated model yet.
     pub fn hf_auth_failed() -> Self {
         Self::HfAuthFailed(
             "Hugging Face refused this token. Accept the terms on huggingface.co/ai4bharat/IndicF5, then save a valid Read token.".into(),

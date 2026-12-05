@@ -17,6 +17,11 @@ pub struct AppState {
     /// True while the running download is the dictation model.
     pub dictation_downloading: AtomicBool,
     reload_engine_on_next_job: AtomicBool,
+    pub runtime_installing: AtomicBool,
+    runtime_cancel: Mutex<Option<CancellationToken>>,
+    /// Recent setup failures (no tokens, no paths outside app data) for
+    /// Copy diagnostics.
+    recent_errors: Mutex<std::collections::VecDeque<String>>,
 }
 
 impl AppState {
@@ -44,6 +49,9 @@ impl AppState {
             download_active: AtomicBool::new(false),
             dictation_downloading: AtomicBool::new(false),
             reload_engine_on_next_job: AtomicBool::new(false),
+            runtime_installing: AtomicBool::new(false),
+            runtime_cancel: Mutex::new(None),
+            recent_errors: Mutex::new(std::collections::VecDeque::new()),
         }
     }
 
@@ -89,11 +97,46 @@ impl AppState {
         *self.cancel_lock() = None;
     }
 
+    pub fn begin_runtime_install(&self) -> CancellationToken {
+        let token = CancellationToken::new();
+        *lock(&self.runtime_cancel) = Some(token.clone());
+        token
+    }
+
+    pub fn cancel_runtime_install(&self) {
+        if let Some(token) = lock(&self.runtime_cancel).as_ref() {
+            token.cancel();
+        }
+    }
+
+    pub fn finish_runtime_install(&self) {
+        *lock(&self.runtime_cancel) = None;
+    }
+
+    pub fn note_error(&self, step: &str, message: &str) {
+        let mut errors = lock(&self.recent_errors);
+        errors.push_back(format!(
+            "{} {step}: {message}",
+            chrono::Utc::now().format("%Y-%m-%d %H:%M:%SZ")
+        ));
+        while errors.len() > 10 {
+            errors.pop_front();
+        }
+    }
+
+    pub fn recent_errors(&self) -> Vec<String> {
+        lock(&self.recent_errors).iter().cloned().collect()
+    }
+
     fn cancel_lock(&self) -> MutexGuard<'_, Option<CancellationToken>> {
         self.download_cancel
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

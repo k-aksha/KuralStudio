@@ -7,6 +7,10 @@ import type {
   DictationStatus,
   DownloadProgressEvent,
   EngineStatusEvent,
+  HfAccess,
+  Preflight,
+  RuntimeProgress,
+  RuntimeStatus,
   GenerationProgressEvent,
   GenerationRecord,
   GenerationRequest,
@@ -212,4 +216,38 @@ export function onDictationDownloadProgress(
   return listen<DownloadProgressEvent>("dictation-download-progress", (event) =>
     handler(event.payload),
   );
+}
+
+/** Check a token against IndicF5 without saving it or downloading anything. */
+export function checkHfAccess(token?: string): Promise<HfAccess> {
+  return invoke("check_hf_access", { token: token?.trim() || null });
+}
+
+export function getPreflight(): Promise<Preflight> {
+  return invoke("get_preflight");
+}
+
+export function getRuntimeStatus(): Promise<RuntimeStatus> {
+  return invoke("get_runtime_status");
+}
+
+export function installEngineRuntime(repair = false): Promise<RuntimeStatus> {
+  return invoke("install_engine_runtime", { repair });
+}
+
+export function cancelEngineRuntime(): Promise<void> {
+  return invoke("cancel_engine_runtime");
+}
+
+export function isFirstEngineLoad(): Promise<boolean> {
+  return invoke("is_first_engine_load");
+}
+
+/** Plain-text report for support (no tokens, audio or scripts). */
+export function getDiagnostics(): Promise<string> {
+  return invoke("get_diagnostics");
+}
+
+export function onRuntimeProgress(handler: (event: RuntimeProgress) => void): Promise<UnlistenFn> {
+  return listen<RuntimeProgress>("runtime-progress", (event) => handler(event.payload));
 }

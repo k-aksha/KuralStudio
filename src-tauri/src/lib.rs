@@ -6,9 +6,13 @@ mod engine;
 mod error;
 mod expression;
 mod harness;
+mod hf_access;
+mod keep_awake;
 mod keychain;
 mod script_text;
+mod runtime;
 mod state;
+mod system;
 mod tamil_text;
 mod tanglish;
 
@@ -54,6 +58,7 @@ pub fn run() {
             commands::model_cmds::get_model_status,
             commands::model_cmds::download_indicf5_model,
             commands::model_cmds::cancel_model_download,
+            commands::model_cmds::check_hf_access,
             commands::model_cmds::import_custom_model,
             commands::model_cmds::open_model_page,
             commands::voice_cmds::list_voice_profiles,
@@ -71,6 +76,12 @@ pub fn run() {
             commands::dictation_cmds::get_dictation_status,
             commands::dictation_cmds::download_dictation_model,
             commands::dictation_cmds::transcribe_dictation,
+            commands::setup_cmds::get_preflight,
+            commands::setup_cmds::get_runtime_status,
+            commands::setup_cmds::install_engine_runtime,
+            commands::setup_cmds::cancel_engine_runtime,
+            commands::setup_cmds::is_first_engine_load,
+            commands::setup_cmds::get_diagnostics,
         ])
         .build(tauri::generate_context!())
         .expect("KuralStudio failed to start")
