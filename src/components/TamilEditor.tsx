@@ -4,6 +4,7 @@ import { isTauri, toAppError } from "../api/tauri";
 import { plainTextFromDoc, parseDoc } from "../harness/cues";
 import { estimateChunks, translate } from "../i18n";
 import { pickAndReadScriptFile } from "../lib/importScript";
+import { detectScriptLanguage } from "../lib/scriptLanguage";
 import { useAppStore } from "../store/useAppStore";
 import { DictationButton } from "./DictationButton";
 import { ScriptLinearEditor } from "./ScriptLinearEditor";
@@ -33,18 +34,12 @@ export function TamilEditor() {
   const chunks = estimateHarnessChunks(draft);
   const characters = [...plainDraft].length;
   const selectedVoice = voices.find((voice) => voice.id === selectedVoiceId);
-  const scriptLabel = selectedVoice
+  // The label names the script being written; the voice's language is only the fallback.
+  const scriptLanguage = detectScriptLanguage(plainDraft) ?? selectedVoice?.scriptLanguage;
+  const scriptLabel = scriptLanguage
     ? t(
         `voice.${
-          selectedVoice.scriptLanguage === "ta"
-            ? "tamil"
-            : selectedVoice.scriptLanguage === "hi"
-              ? "hindi"
-              : selectedVoice.scriptLanguage === "kn"
-                ? "kannada"
-                : selectedVoice.scriptLanguage === "ml"
-                  ? "malayalam"
-                  : "telugu"
+          { ta: "tamil", hi: "hindi", kn: "kannada", ml: "malayalam", te: "telugu" }[scriptLanguage] ?? "tamil"
         }`,
       )
     : null;

@@ -3,7 +3,9 @@ import { Loader2, Mic, Square } from "lucide-react";
 import { isTauri, toAppError, transcribeDictation } from "../api/tauri";
 import { translate } from "../i18n";
 import { MAX_RECORDING_MS, MicError, startRecording, type Recorder } from "../lib/recorder";
+import { detectScriptLanguage } from "../lib/scriptLanguage";
 import { useAppStore } from "../store/useAppStore";
+import { plainTextFromDoc, parseDoc } from "../harness/cues";
 
 type Phase = "idle" | "recording" | "transcribing";
 
@@ -21,13 +23,15 @@ const SHORTCUT_LABEL = isMac ? "⌘⇧D" : "Ctrl+Shift+D";
 /**
  * Offline dictation into the script editor: click (or ⌘/Ctrl+Shift+D) to
  * start, again to stop. Audio is transcribed by Whisper in the local engine
- * in the selected voice's language and inserted at the caret.
+ * in the language of the script being written (else the selected voice's)
+ * and inserted at the caret.
  */
 export function DictationButton() {
   const settings = useAppStore((state) => state.settings);
   const dictation = useAppStore((state) => state.dictation);
   const voices = useAppStore((state) => state.voices);
   const selectedVoiceId = useAppStore((state) => state.selectedVoiceId);
+  const draft = useAppStore((state) => state.draft);
   const busy = useAppStore((state) => state.busy);
   const insertText = useAppStore((state) => state.insertText);
   const setNotice = useAppStore((state) => state.setNotice);
@@ -42,8 +46,11 @@ export function DictationButton() {
   const limit = useRef<number | null>(null);
 
   const voice = voices.find((item) => item.id === selectedVoiceId);
-  // Dictate in the voice's script; otherwise the UI language if it is Indic.
-  const language = voice?.scriptLanguage ?? (uiLanguage in LANGUAGE_KEYS ? uiLanguage : "ta");
+  // Dictate in the script already on the page; else the voice's; else the UI language if Indic.
+  const language =
+    detectScriptLanguage(plainTextFromDoc(parseDoc(draft))) ??
+    voice?.scriptLanguage ??
+    (uiLanguage in LANGUAGE_KEYS ? uiLanguage : "ta");
   const languageName = t(LANGUAGE_KEYS[language] ?? "voice.tamil");
   const ready = dictation?.state === "ready";
 
