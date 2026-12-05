@@ -76,19 +76,31 @@ Until the first release exists, those links return a GitHub 404.
 | `index.html`, `styles.css`, `main.js` | The page |
 | `i18n.js` | Text in English, Tamil, Hindi, Kannada, Malayalam and Telugu (`?lang=ta` etc.) |
 | `config.js` | Links and release file names |
-| `assets/kuralstudio-film.mp4` | 30 s launch film (made from `marketing/launch-video`) |
+| `assets/kuralstudio-film.mp4` | 55 s product tour with soundtrack (made from `marketing/product-tour`) |
 | `assets/og.png` | The preview image shown when the link is shared |
 | `_headers` | Security headers and caching for Cloudflare |
 | `robots.txt`, `sitemap.xml` | Search engines |
 
-## Re-making the launch film
+## Re-making the product tour film
+
+The film is built from real app screens. Start the app's dev server
+(`npm run dev`, port 1420), then:
 
 ```bash
-cd marketing/launch-video
-npm run check      # lint, layout, contrast
-npm run snapshot   # PNG frames to review
-npm run render     # writes marketing/out/kuralstudio-launch-1080p.mp4
+cd marketing/product-tour
+node capture.mjs <path-to-puppeteer-core>   # re-capture the app screens
+sound/master.sh                             # soundtrack at -16 LUFS
+npm run check                               # lint, layout, contrast
+npm run render                              # writes marketing/out/kuralstudio-product-tour-1080p.mp4
 ```
 
-Then copy the MP4 to `website/assets/kuralstudio-film.mp4`. Requires FFmpeg and
-Chrome; Node 24 is fetched on the fly by `npx`.
+Compress it for the website (about 4.6 MB):
+
+```bash
+ffmpeg -i marketing/out/kuralstudio-product-tour-1080p.mp4 -c:v libx264 -preset slow -crf 25 \
+  -tune animation -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart \
+  website/assets/kuralstudio-film.mp4
+```
+
+Requires FFmpeg and Chrome; Node 24 is fetched on the fly by `npx`. The older 30 s
+teaser lives in `marketing/launch-video`.

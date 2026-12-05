@@ -25,3 +25,4 @@ marketing/**/.hyperframes/
 # The website lives in its own repo (k-aksha/kuralstudio.uxindian.com).
 website/
 .claude/
+marketing/**/sound/*-raw.wav
