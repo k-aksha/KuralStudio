@@ -26,3 +26,4 @@ marketing/**/.hyperframes/
 website/
 .claude/
 marketing/**/sound/*-raw.wav
+marketing/samples/raw/
