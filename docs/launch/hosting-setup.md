@@ -14,7 +14,7 @@ Edit `website/config.js` (the only file you need to touch):
 | Setting | Set it to |
 | --- | --- |
 | `github` | Already set to `https://github.com/k-aksha/KuralStudio` |
-| `instagram` | Your Instagram profile URL |
+| `instagram` | Already set to `https://www.instagram.com/ux_indian/` |
 | `macAsset` / `windowsAsset` | Leave as-is; release files must use these exact names |
 | `version` | The version you are releasing |
 
