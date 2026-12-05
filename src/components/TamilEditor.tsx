@@ -5,6 +5,7 @@ import { plainTextFromDoc, parseDoc } from "../harness/cues";
 import { estimateChunks, translate } from "../i18n";
 import { pickAndReadScriptFile } from "../lib/importScript";
 import { useAppStore } from "../store/useAppStore";
+import { DictationButton } from "./DictationButton";
 import { ScriptLinearEditor } from "./ScriptLinearEditor";
 
 function estimateHarnessChunks(text: string): number {
@@ -79,12 +80,18 @@ export function TamilEditor() {
       <ScriptLinearEditor value={draft} onChange={setDraft} />
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <button type="button" onClick={() => void onUpload()} className="ks-btn-ghost inline-flex items-center gap-2">
-          <Upload size={16} />
-          {t("editor.upload")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => void onUpload()} className="ks-btn-ghost inline-flex items-center gap-2">
+            <Upload size={16} />
+            {t("editor.upload")}
+          </button>
+          <DictationButton />
+        </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {!selectedVoiceId && !speaking ? (
+            <span className="text-xs text-muted">{t("editor.noVoiceHint")}</span>
+          ) : null}
           {speaking && generation ? (
             <div className="min-w-[140px]">
               <div className="ks-progress">

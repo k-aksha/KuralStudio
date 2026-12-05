@@ -1,7 +1,17 @@
-"""Build the IndicF5 sidecar with PyInstaller and the Tauri target triple."""
+"""Build the IndicF5 voice engine with PyInstaller as a one-folder bundle.
+
+Output: src-tauri/binaries/tts-engine/ (tts-engine[.exe] + _internal/), which
+tauri.conf.json ships as a resource. One-folder starts in about a second; the
+old --onefile build unpacked ~1 GB to a temp folder on every launch (11-30 s).
+
+macOS signing: set APPLE_SIGNING_IDENTITY (the same variable Tauri uses) to
+sign every Mach-O file with the hardened runtime for notarization; without it
+the bundle is ad-hoc signed, which is fine for local use only.
+"""
 
 from __future__ import annotations
 
+import os
 import platform
 import subprocess
 import sys
@@ -30,7 +40,8 @@ def main() -> None:
     python = str(venv_python if venv_python.is_file() else Path(sys.executable))
     output = project / "src-tauri" / "binaries"
     output.mkdir(parents=True, exist_ok=True)
-    name = f"tts-engine-{target_triple()}"
+    name = "tts-engine"
+    target_triple()  # fail early on unsupported platforms
     work = root / "build"
     command = [
         python,
@@ -38,7 +49,7 @@ def main() -> None:
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
+        "--onedir",
         "--name",
         name,
         "--distpath",
@@ -83,15 +94,56 @@ def main() -> None:
     ]
     print("Running:", " ".join(command))
     subprocess.check_call(command)
-    binary = output / name
-    if platform.system() == "Windows":
-        binary = binary.with_suffix(".exe")
+    bundle = output / name
+    # Keep the placeholder git tracks so tauri.conf.json's resource path exists.
+    (bundle / ".gitkeep").touch()
     if platform.system() == "Darwin":
-        subprocess.check_call(["chmod", "+x", str(binary)])
-        subprocess.check_call(["codesign", "-s", "-", "--force", str(binary)])
-    print(f"Wrote {binary}")
-    print("Note: model weights stay in Application Support; this binary is the engine only.")
+        sign_bundle(bundle)
+    exe = bundle / (name + (".exe" if platform.system() == "Windows" else ""))
+    print(f"Wrote {exe}")
+    print("Note: model weights stay in the app data folder; this bundle is the engine only.")
 
+
+ENTITLEMENTS = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict></plist>
+"""
+
+
+def is_macho(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            magic = handle.read(4)
+    except OSError:
+        return False
+    return magic in {
+        b"\xcf\xfa\xed\xfe",
+        b"\xce\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe",
+        b"\xfe\xed\xfa\xcf",
+    }
+
+
+def sign_bundle(bundle: Path) -> None:
+    identity = os.environ.get("APPLE_SIGNING_IDENTITY", "").strip() or "-"
+    base = ["codesign", "--force", "--sign", identity]
+    if identity != "-":
+        entitlements = bundle.parent / "tts-engine.entitlements"
+        entitlements.write_text(ENTITLEMENTS)
+        base += ["--options", "runtime", "--timestamp", "--entitlements", str(entitlements)]
+    exe = bundle / "tts-engine"
+    libraries = [
+        path
+        for path in bundle.rglob("*")
+        if path.is_file() and not path.is_symlink() and path != exe and is_macho(path)
+    ]
+    print(f"Signing {len(libraries)} libraries with {'ad-hoc' if identity == '-' else identity}")
+    for path in libraries:
+        subprocess.check_call(base + [str(path)], stdout=subprocess.DEVNULL)
+    subprocess.check_call(base + [str(exe)])
 
 if __name__ == "__main__":
     main()

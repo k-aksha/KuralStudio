@@ -413,6 +413,34 @@ export function insertSilenceAt(nodes: DocNode[], offset: number, tag: SilenceKi
   ]);
 }
 
+/**
+ * Replace [start, end) with plain text (typing a newline, paste, drop,
+ * dictation). The new text joins the mark of the text just before it, the way
+ * typing inside a marked span would.
+ */
+export function replaceRange(nodes: DocNode[], start: number, end: number, text: string): DocNode[] {
+  const from = Math.max(0, Math.min(start, end));
+  const to = Math.max(0, Math.max(start, end));
+  const before = splitDocAt(nodes, from).left;
+  const after = splitDocAt(nodes, to).right;
+  const last = before[before.length - 1];
+  const marks = last?.kind === "text" && last.text ? last.marks : undefined;
+  return normalizeDoc([
+    ...before,
+    { id: nextId("text"), kind: "text", text, marks: cleanMarks(marks) },
+    ...after,
+  ]);
+}
+
+/** Model character just before `offset` ("" at the start, " " for a silence). */
+export function charBefore(nodes: DocNode[], offset: number): string {
+  if (offset <= 0) return "";
+  const { left } = splitDocAt(nodes, offset);
+  const last = left[left.length - 1];
+  if (!last) return "";
+  return last.kind === "silence" ? " " : last.text.slice(-1);
+}
+
 export function removeSilence(nodes: DocNode[], id: string): DocNode[] {
   return normalizeDoc(nodes.filter((node) => !(node.kind === "silence" && node.id === id)));
 }
@@ -446,6 +474,13 @@ export function docToHtml(nodes: DocNode[]): string {
       .join(" ");
     parts.push(`<span ${attrs}>${escaped}</span>`);
   }
+  // A trailing <br> alone does not render an empty last line, so the caret
+  // could not move onto it. Add a sentinel <br> that the model ignores.
+  const normalized = normalizeDoc(nodes);
+  const last = normalized[normalized.length - 1];
+  if (last?.kind === "text" && last.text.endsWith("\n")) {
+    parts.push('<br data-sentinel="1">');
+  }
   return parts.join("") || "<br>";
 }
 
@@ -455,6 +490,13 @@ function escapeHtml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+const BLOCK_TAGS = new Set(["DIV", "P", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE"]);
+
+function lastChildIsBlock(root: HTMLElement): boolean {
+  const last = root.lastChild;
+  return last?.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((last as HTMLElement).tagName);
 }
 
 /** Read contenteditable DOM back into a document. */
@@ -478,6 +520,7 @@ export function htmlToDoc(root: HTMLElement): DocNode[] {
       return;
     }
     if (el.tagName === "BR") {
+      if (el.dataset.sentinel) return;
       nodes.push({ id: nextId("text"), kind: "text", text: "\n", marks: cleanMarks(inherited) });
       return;
     }
@@ -488,14 +531,28 @@ export function htmlToDoc(root: HTMLElement): DocNode[] {
         shape: (el.dataset.shape as LineShape | undefined) ?? inherited?.shape,
       });
     }
+    // Browsers wrap new lines in <div>/<p> (Enter, pasted HTML, some IMEs).
+    // Treat each block as its own line so line breaks are never lost.
+    const block = BLOCK_TAGS.has(el.tagName);
+    if (block) breakLine(marks);
     for (const child of Array.from(el.childNodes)) {
       walk(child, marks);
     }
+    if (block) breakLine(marks);
+  };
+
+  const breakLine = (marks?: MarkAttrs) => {
+    const last = nodes[nodes.length - 1];
+    if (!last || (last.kind === "text" && last.text.endsWith("\n"))) return;
+    nodes.push({ id: nextId("text"), kind: "text", text: "\n", marks: cleanMarks(marks) });
   };
 
   for (const child of Array.from(root.childNodes)) {
     walk(child);
   }
+  // Drop a trailing break added only by closing the last block.
+  const tail = nodes[nodes.length - 1];
+  if (tail?.kind === "text" && tail.text === "\n" && lastChildIsBlock(root)) nodes.pop();
   return normalizeDoc(nodes);
 }
 

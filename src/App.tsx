@@ -1,5 +1,11 @@
-import { useEffect } from "react";
-import { isTauri, onDownloadProgress, onEngineStatus, onGenerationProgress } from "./api/tauri";
+import { useEffect, useState } from "react";
+import {
+  isTauri,
+  onDictationDownloadProgress,
+  onDownloadProgress,
+  onEngineStatus,
+  onGenerationProgress,
+} from "./api/tauri";
 import { AddVoiceModal } from "./components/AddVoiceModal";
 import { AudioPlayer } from "./components/AudioPlayer";
 import { BootSplash } from "./components/BootSplash";
@@ -7,7 +13,7 @@ import { ComparePanel } from "./components/ComparePanel";
 import { ConsentModal } from "./components/ConsentModal";
 import { CuePalette } from "./components/CuePalette";
 import { HistoryDrawer } from "./components/HistoryDrawer";
-import { ModelSetupPanel } from "./components/ModelSetupPanel";
+import { isSetupDone, ModelSetupPanel } from "./components/ModelSetupPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import { TamilEditor } from "./components/TamilEditor";
 import { TopBar } from "./components/TopBar";
@@ -27,6 +33,9 @@ export default function App() {
   const setGeneration = useAppStore((state) => state.setGeneration);
   const setModelSetupOpen = useAppStore((state) => state.setModelSetupOpen);
   const setNotice = useAppStore((state) => state.setNotice);
+  const setDictationDownload = useAppStore((state) => state.setDictationDownload);
+  const refreshDictation = useAppStore((state) => state.refreshDictation);
+  const [setupDone, setSetupDone] = useState(isSetupDone);
 
   useEffect(() => {
     void bootstrap();
@@ -40,18 +49,24 @@ export default function App() {
     if (!isTauri()) return;
     const stops: Array<() => void> = [];
     void onDownloadProgress((event) => setDownload(event)).then((stop) => stops.push(stop));
+    void onDictationDownloadProgress((event) => setDictationDownload(event)).then((stop) =>
+      stops.push(stop),
+    );
     void onGenerationProgress((event) => setGeneration(event)).then((stop) => stops.push(stop));
     void onEngineStatus(() => undefined).then((stop) => stops.push(stop));
     return () => {
       for (const stop of stops) stop();
     };
-  }, [setDownload, setGeneration]);
+  }, [setDownload, setGeneration, setDictationDownload]);
 
   const consented = settings?.consentAccepted === true;
   const modelReady = model?.state === "ready";
   const cloudReady = Boolean(settings?.ttsProvider && settings.ttsProvider !== "local");
-  const showStudio = consented && (preview || modelReady || cloudReady) && !settingsOpen;
-  const showSetup = consented && !preview && !modelReady && !cloudReady && !settingsOpen;
+  const engineReady = modelReady || cloudReady;
+  const showStudio = consented && (preview || engineReady) && !settingsOpen;
+  // First run: the setup guide stays up until the user finishes it, even after
+  // the voice engine is in, so dictation and "enable a voice" are not missed.
+  const showSetup = consented && !preview && (!engineReady || !setupDone) && !settingsOpen;
 
   return (
     <main className="relative flex h-full flex-col overflow-hidden bg-ink text-parchment">
@@ -87,7 +102,14 @@ export default function App() {
       ) : null}
       {!consented && settings ? <ConsentModal /> : null}
       {showSetup || modelSetupOpen ? (
-        <ModelSetupPanel blocking onClose={showSetup ? undefined : () => setModelSetupOpen(false)} />
+        <ModelSetupPanel
+          blocking
+          onClose={() => {
+            setSetupDone(isSetupDone());
+            setModelSetupOpen(false);
+            void refreshDictation();
+          }}
+        />
       ) : null}
       <AddVoiceModal />
       {consented ? <SettingsPage /> : null}

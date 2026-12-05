@@ -1,4 +1,4 @@
-import { History, Settings } from "lucide-react";
+import { Download, History, Settings } from "lucide-react";
 import mark from "../assets/kural-mark-transparent.png";
 import { translate } from "../i18n";
 import { useAppStore } from "../store/useAppStore";
@@ -9,6 +9,7 @@ export function TopBar() {
   const historyOpen = useAppStore((state) => state.historyOpen);
   const setHistoryOpen = useAppStore((state) => state.setHistoryOpen);
   const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
+  const setModelSetupOpen = useAppStore((state) => state.setModelSetupOpen);
   const language = settings?.uiLanguage ?? "en";
   const t = (path: string) => translate(language, path);
   const provider = settings?.ttsProvider ?? "local";
@@ -36,6 +37,15 @@ export function TopBar() {
         <span className="ks-pill-muted max-w-[220px] truncate" title={engineName}>
           {engineName}
         </span>
+        <button
+          type="button"
+          aria-label={t("setup.downloadsButton")}
+          title={t("setup.downloadsButton")}
+          onClick={() => setModelSetupOpen(true)}
+          className="ks-icon-btn"
+        >
+          <Download size={16} />
+        </button>
         <button
           type="button"
           aria-label={t("settings.title")}

@@ -4,6 +4,9 @@ dist/
 src-tauri/target/
 src-tauri/gen/schemas/
 src-tauri/binaries/tts-engine-*
+src-tauri/binaries/tts-engine/*
+!src-tauri/binaries/tts-engine/.gitkeep
+src-tauri/binaries/tts-engine.entitlements
 !src-tauri/binaries/.gitkeep
 sidecar/.venv/
 sidecar/__pycache__/

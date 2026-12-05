@@ -1,10 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tokio::sync::mpsc;
@@ -107,6 +107,34 @@ impl TtsEngine for SidecarEngine {
             .get("duration_sec")
             .and_then(|value| value.as_f64())
             .unwrap_or(0.0))
+    }
+
+    async fn transcribe(
+        &self,
+        model_dir: &Path,
+        audio_path: &Path,
+        language: &str,
+    ) -> Result<String, AppError> {
+        let response = call_engine(
+            &self.tx,
+            json!({
+                "id": Uuid::new_v4().to_string(),
+                "cmd": "transcribe",
+                "model_dir": model_dir,
+                "audio_path": audio_path,
+                "language": language,
+            }),
+        )
+        .await?;
+        ensure_ok(&response)?;
+        // Something is resident now, so the idle watchdog may unload it later.
+        self.loaded.store(true, Ordering::SeqCst);
+        Ok(response
+            .get("text")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string())
     }
 
     async fn unload(&self) -> Result<(), AppError> {
@@ -272,19 +300,26 @@ fn write_line(live: &mut LiveProcess, body: &Value) -> Result<(), AppError> {
 }
 
 fn spawn_worker(app: &AppHandle) -> Result<LiveProcess, AppError> {
-    let command = match app.shell().sidecar("tts-engine") {
-        Ok(command) => command,
-        Err(_) => {
-            let script = worker_script(app);
-            app.shell()
-                .command(worker_python(&script).to_string_lossy().to_string())
-                .args([script.to_string_lossy().to_string()])
-        }
+    let command = match pick_engine(app) {
+        EngineLaunch::Bundle(exe) => app.shell().command(exe.to_string_lossy().to_string()),
+        EngineLaunch::Script { python, script } => app
+            .shell()
+            .command(python.to_string_lossy().to_string())
+            .args([script.to_string_lossy().to_string()]),
     };
+    let cache_dir = app
+        .path()
+        .app_data_dir()
+        .map(|dir| dir.join("cache"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("kuralstudio-cache"));
+    let _ = std::fs::create_dir_all(&cache_dir);
     let (events, child) = command
         // Windows Python reads pipes as cp1252 by default; Indic text needs UTF-8.
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
+        // Persistent library caches (matplotlib fonts) so launches stay fast.
+        .env("KURAL_CACHE_DIR", cache_dir.to_string_lossy().to_string())
+        .env("MPLBACKEND", "Agg")
         .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         .env("HF_HUB_OFFLINE", "1")
         .env("TRANSFORMERS_OFFLINE", "1")
@@ -296,6 +331,41 @@ fn spawn_worker(app: &AppHandle) -> Result<LiveProcess, AppError> {
         .spawn()
         .map_err(|_| AppError::EngineCrashed("The voice engine could not start.".into()))?;
     Ok(LiveProcess { child, events })
+}
+
+enum EngineLaunch {
+    Bundle(PathBuf),
+    Script { python: PathBuf, script: PathBuf },
+}
+
+/// Which engine to start.
+///
+/// Release: the one-folder engine bundled under resources/tts-engine/.
+/// Debug: the live tts_worker.py in the dev venv (starts in ~1 s and picks up
+/// edits), unless KURAL_ENGINE=bundle asks for the built engine.
+fn pick_engine(app: &AppHandle) -> EngineLaunch {
+    let script = worker_script(app);
+    let python = worker_python(&script);
+    let prefer_bundle = std::env::var("KURAL_ENGINE").map(|v| v == "bundle").unwrap_or(false);
+    let dev_venv = python.is_absolute() && python.is_file();
+    if cfg!(debug_assertions) && dev_venv && !prefer_bundle {
+        return EngineLaunch::Script { python, script };
+    }
+    let exe_name = if cfg!(windows) { "tts-engine.exe" } else { "tts-engine" };
+    let mut bundles = Vec::new();
+    if let Ok(resources) = app.path().resource_dir() {
+        bundles.push(resources.join("tts-engine").join(exe_name));
+    }
+    bundles.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join("tts-engine")
+            .join(exe_name),
+    );
+    if let Some(exe) = bundles.into_iter().find(|path| path.is_file()) {
+        return EngineLaunch::Bundle(exe);
+    }
+    EngineLaunch::Script { python, script }
 }
 
 fn ensure_ok(response: &Value) -> Result<(), AppError> {

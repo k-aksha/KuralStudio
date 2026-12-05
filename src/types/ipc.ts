@@ -114,3 +114,10 @@ export interface EngineStatusEvent {
   status: "idle" | "loading" | "ready" | "unloaded" | "error";
   device: string;
 }
+
+export interface DictationStatus {
+  state: "missing" | "downloading" | "ready" | "corrupted";
+  modelName: string;
+  installedSizeBytes: number;
+  downloadSizeBytes: number;
+}

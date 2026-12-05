@@ -42,6 +42,15 @@ pub trait TtsEngine: Send + Sync {
         output_wav_path: &Path,
         options: SynthOptions,
     ) -> Result<f64, AppError>;
+    /// Speech-to-text for dictation (Whisper in the same worker).
+    async fn transcribe(
+        &self,
+        _model_dir: &Path,
+        _audio_path: &Path,
+        _language: &str,
+    ) -> Result<String, AppError> {
+        Err(AppError::io("Dictation is not available in this engine."))
+    }
     async fn unload(&self) -> Result<(), AppError>;
     async fn shutdown(&self) -> Result<(), AppError>;
     async fn cancel(&self) -> Result<(), AppError>;
@@ -169,6 +178,51 @@ pub fn spawn_idle_watchdog(app: AppHandle) {
                 );
             }
         }
+    });
+}
+
+/// Warm the local model in the background at startup so the first Generate
+/// does not wait on a cold load. The worker ignores repeat loads, so a job that
+/// starts mid-preload just waits for the same load instead of doing it twice.
+pub fn spawn_preload(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<crate::state::AppState>();
+        let Ok(settings) = state.db.get_settings() else {
+            return;
+        };
+        if !settings.consent_accepted || settings.tts_provider.is_cloud() {
+            return;
+        }
+        let Some(model_path) = settings.active_model_path.clone() else {
+            return;
+        };
+        let (model_state, _) =
+            crate::downloader::inspect_directory(std::path::Path::new(&model_path));
+        if model_state != crate::downloader::ModelStatusState::Ready {
+            return;
+        }
+        let engine = Arc::clone(&state.engine);
+        let device = settings.compute_device.as_str().to_string();
+        drop(state);
+        let _ = app.emit(
+            "engine-status",
+            EngineStatusEvent {
+                status: "loading".into(),
+                device: device.clone(),
+            },
+        );
+        let status = match engine.ensure_loaded(std::path::Path::new(&model_path), &device).await {
+            Ok(()) => "ready",
+            Err(_) => "unloaded",
+        };
+        app.state::<crate::state::AppState>().jobs.touch();
+        let _ = app.emit(
+            "engine-status",
+            EngineStatusEvent {
+                status: status.into(),
+                device: engine.device_name(),
+            },
+        );
     });
 }
 

@@ -28,6 +28,28 @@ _force_utf8(sys.stdin, "replace")
 _force_utf8(sys.stdout, "strict")
 _force_utf8(sys.stderr, "backslashreplace")
 
+
+def _use_persistent_cache() -> None:
+    """Keep library caches between launches.
+
+    PyInstaller's matplotlib runtime hook points MPLCONFIGDIR at a fresh temp
+    folder on every start, so the font cache was rebuilt on each launch (slow,
+    and much slower on a cold disk). The app passes KURAL_CACHE_DIR.
+    """
+    root = os.environ.get("KURAL_CACHE_DIR", "").strip()
+    os.environ.setdefault("MPLBACKEND", "Agg")
+    if not root:
+        return
+    mpl = os.path.join(root, "matplotlib")
+    try:
+        os.makedirs(mpl, exist_ok=True)
+        os.environ["MPLCONFIGDIR"] = mpl
+    except OSError:
+        pass
+
+
+_use_persistent_cache()
+
 PROTOCOL_STDOUT = sys.stdout
 sys.stdout = sys.stderr
 
@@ -256,7 +278,13 @@ def load_model(model_dir: str, requested: str) -> str:
             f"The voice engine is missing {missing}. Install the sidecar requirements, then generate again."
         ) from exc
 
-    REQUESTED = requested or "auto"
+    requested = requested or "auto"
+    # The app sends "load" before every job; only the first one should pay for it.
+    if MODEL is not None and MODEL_DIR == model_dir and REQUESTED == requested:
+        return DEVICE
+    if MODEL is not None:
+        release_model()
+    REQUESTED = requested
     MODEL_DIR = model_dir
     device = choose_device(REQUESTED)
     install_offline_hub(model_dir)
@@ -435,7 +463,7 @@ def apply_post_fx(audio, speed: float = 1.0, post_gain: float = 1.0, stretch_spe
 
 
 def synthesize(message: dict) -> dict:
-    global DEVICE
+    global DEVICE, REQUESTED
     import soundfile as sf
 
     CANCEL.clear()
@@ -460,6 +488,8 @@ def synthesize(message: dict) -> dict:
         log("warning: MPS inference failed, retrying on CPU")
         load_model(MODEL_DIR, "cpu")
         DEVICE = "cpu"
+        # Stay on CPU for later "auto" loads instead of retrying MPS each job.
+        REQUESTED = "auto"
         raw, speed_in_model = run_inference(text, ref_audio, ref_text, speed, cfg_strength)
         audio = as_audio(raw)
     audio = strip_reference_bleed(audio, ref_audio)
@@ -484,6 +514,118 @@ def synthesize(message: dict) -> dict:
     return payload
 
 
+# --- Dictation (speech-to-text) -------------------------------------------
+
+ASR = None  # (processor, model, device, dtype)
+ASR_DIR = ""
+ASR_RATE = 16000
+ASR_WINDOW = 30 * ASR_RATE  # Whisper reads 30 s at a time
+ASR_LANGUAGES = {"ta", "hi", "kn", "ml", "te", "en"}
+
+
+def load_asr(model_dir: str):
+    global ASR, ASR_DIR
+    if ASR is not None and ASR_DIR == model_dir:
+        return ASR
+    prepare_runtime()
+    import torch
+    from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+    device = choose_device(REQUESTED if REQUESTED else "auto")
+    dtype = torch.float16 if device in {"cuda", "mps"} else torch.float32
+    processor = WhisperProcessor.from_pretrained(model_dir, local_files_only=True)
+    model = WhisperForConditionalGeneration.from_pretrained(
+        model_dir, torch_dtype=dtype, local_files_only=True
+    )
+    try:
+        model = model.to(device)
+    except Exception as exc:
+        log(f"warning: dictation model stays on CPU: {exc}")
+        device, dtype = "cpu", torch.float32
+        model = model.to(device=device, dtype=dtype)
+    model.eval()
+    ASR = (processor, model, device, dtype)
+    ASR_DIR = model_dir
+    log(f"dictation model ready on {device}")
+    return ASR
+
+
+def release_asr() -> None:
+    global ASR, ASR_DIR
+    ASR = None
+    ASR_DIR = ""
+
+
+def read_mono_16k(path: str):
+    import numpy as np
+    import soundfile as sf
+    from math import gcd
+    from scipy.signal import resample_poly
+
+    data, rate = sf.read(path, dtype="float32", always_2d=True)
+    audio = data.mean(axis=1)
+    if rate != ASR_RATE and audio.size:
+        g = gcd(int(rate), ASR_RATE)
+        audio = resample_poly(audio, ASR_RATE // g, int(rate) // g).astype(np.float32)
+    return audio
+
+
+def split_windows(audio):
+    """Cut into <=30 s windows, at the quietest point near each boundary so
+    words are not chopped in half."""
+    import numpy as np
+
+    windows = []
+    start = 0
+    hop = ASR_RATE // 50  # 20 ms frames
+    while len(audio) - start > ASR_WINDOW:
+        search_from = start + ASR_WINDOW - 3 * ASR_RATE
+        seg = audio[search_from : start + ASR_WINDOW]
+        frames = seg[: len(seg) // hop * hop].reshape(-1, hop)
+        quiet = int(np.argmin((frames**2).mean(axis=1))) * hop
+        cut = search_from + quiet
+        windows.append(audio[start:cut])
+        start = cut
+    windows.append(audio[start:])
+    return windows
+
+
+def transcribe(message: dict) -> dict:
+    import numpy as np
+    import torch
+
+    audio_path = message.get("audio_path", "")
+    model_dir = message.get("model_dir", "")
+    language = str(message.get("language", "ta") or "ta").lower()
+    if language not in ASR_LANGUAGES:
+        language = "ta"
+    if not audio_path or not model_dir:
+        raise RuntimeError("The dictation request was missing audio or the model.")
+    audio = read_mono_16k(audio_path)
+    # Whisper invents words ("Thank you") on silence; skip near-silent takes.
+    rms = float(np.sqrt(np.mean(audio**2))) if audio.size else 0.0
+    if audio.size < ASR_RATE // 2 or rms < 0.004:
+        return {"id": message.get("id", ""), "ok": True, "text": ""}
+    processor, model, device, dtype = load_asr(model_dir)
+    pieces = []
+    for window in split_windows(audio):
+        if window.size < ASR_RATE // 4:
+            continue
+        if CANCEL.is_set():
+            raise InterruptedError("Dictation was cancelled.")
+        features = processor(
+            window, sampling_rate=ASR_RATE, return_tensors="pt"
+        ).input_features.to(device=device, dtype=dtype)
+        with torch.inference_mode():
+            ids = model.generate(
+                features, language=language, task="transcribe", max_new_tokens=440
+            )
+        text = processor.batch_decode(ids, skip_special_tokens=True)[0].strip()
+        if text:
+            pieces.append(text)
+    return {"id": message.get("id", ""), "ok": True, "text": " ".join(pieces)}
+
+
 def handle(message: dict) -> dict | None:
     command = message.get("cmd")
     request_id = message.get("id", "")
@@ -493,7 +635,11 @@ def handle(message: dict) -> dict | None:
     if command == "load":
         device = load_model(message.get("model_dir", ""), message.get("device", "auto"))
         return {"id": request_id, "ok": True, "device_used": device}
+    if command == "transcribe":
+        CANCEL.clear()
+        return transcribe(message)
     if command == "unload":
+        release_asr()
         release_model()
         return {"id": request_id, "ok": True}
     if command == "synthesize":

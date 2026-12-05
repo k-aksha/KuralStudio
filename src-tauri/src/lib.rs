@@ -37,6 +37,7 @@ pub fn run() {
                 jobs,
             ));
             engine::spawn_idle_watchdog(app.handle().clone());
+            engine::spawn_preload(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -67,6 +68,9 @@ pub fn run() {
             commands::tts_cmds::delete_generation,
             commands::tts_cmds::export_audio,
             commands::tts_cmds::unload_model_now,
+            commands::dictation_cmds::get_dictation_status,
+            commands::dictation_cmds::download_dictation_model,
+            commands::dictation_cmds::transcribe_dictation,
         ])
         .build(tauri::generate_context!())
         .expect("KuralStudio failed to start")

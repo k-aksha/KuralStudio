@@ -4,6 +4,7 @@ import type {
   AppError,
   AppSettings,
   AudioValidationResult,
+  DictationStatus,
   DownloadProgressEvent,
   EngineStatusEvent,
   GenerationProgressEvent,
@@ -190,4 +191,25 @@ export function onGenerationProgress(
 
 export function onEngineStatus(handler: (event: EngineStatusEvent) => void): Promise<UnlistenFn> {
   return listen<EngineStatusEvent>("engine-status", (event) => handler(event.payload));
+}
+
+export function getDictationStatus(): Promise<DictationStatus> {
+  return invoke("get_dictation_status");
+}
+
+export function downloadDictationModel(): Promise<DictationStatus> {
+  return invoke("download_dictation_model");
+}
+
+/** `audioBase64` is a 16 kHz mono 16-bit WAV. Returns the recognised text. */
+export function transcribeDictation(audioBase64: string, language: string): Promise<string> {
+  return invoke("transcribe_dictation", { audioBase64, language });
+}
+
+export function onDictationDownloadProgress(
+  handler: (event: DownloadProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<DownloadProgressEvent>("dictation-download-progress", (event) =>
+    handler(event.payload),
+  );
 }

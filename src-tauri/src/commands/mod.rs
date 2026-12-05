@@ -1,3 +1,4 @@
+pub mod dictation_cmds;
 pub mod model_cmds;
 pub mod settings_cmds;
 pub mod tts_cmds;

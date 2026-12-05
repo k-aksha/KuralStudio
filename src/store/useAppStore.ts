@@ -8,9 +8,11 @@ import {
   clearOpenaiKey,
   deleteGeneration,
   deleteVoiceProfile,
+  downloadDictationModel,
   downloadIndicf5Model,
   exportAudio,
   generateSpeech,
+  getDictationStatus,
   getModelStatus,
   getProviderSecrets,
   getSettings,
@@ -27,6 +29,7 @@ import {
 import type { CuePayload } from "../harness/cues";
 import type {
   AppSettings,
+  DictationStatus,
   DownloadProgressEvent,
   GenerationProgressEvent,
   GenerationRecord,
@@ -70,6 +73,10 @@ type StudioState = {
   draft: string;
   cueInsertAt: number | null;
   pendingCue: CuePayload | null;
+  /** Text waiting to be inserted at the editor caret (dictation). */
+  pendingInsert: string | null;
+  dictation: DictationStatus | null;
+  dictationDownload: DownloadProgressEvent | null;
   download: DownloadProgressEvent | null;
   generation: GenerationProgressEvent | null;
   busy: "download" | "speech" | null;
@@ -89,6 +96,8 @@ type StudioState = {
   setCueInsertAt: (index: number | null) => void;
   insertCue: (payload: CuePayload) => void;
   clearPendingCue: () => void;
+  insertText: (text: string) => void;
+  clearPendingInsert: () => void;
   setSelectedVoiceId: (id: string | null) => void;
   setActiveOutput: (record: GenerationRecord | null) => void;
   setDownload: (event: DownloadProgressEvent | null) => void;
@@ -109,6 +118,9 @@ type StudioState = {
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
   startDownload: (token?: string, repo?: string) => Promise<void>;
   stopDownload: () => Promise<void>;
+  refreshDictation: () => Promise<void>;
+  setDictationDownload: (event: DownloadProgressEvent | null) => void;
+  startDictationDownload: () => Promise<void>;
   removeVoice: (id: string) => Promise<void>;
   speak: () => Promise<void>;
   stopSpeech: () => Promise<void>;
@@ -130,6 +142,9 @@ export const useAppStore = create<StudioState>((set, get) => ({
   draft: "",
   cueInsertAt: null,
   pendingCue: null,
+  pendingInsert: null,
+  dictation: null,
+  dictationDownload: null,
   download: null,
   generation: null,
   busy: null,
@@ -149,12 +164,13 @@ export const useAppStore = create<StudioState>((set, get) => ({
       return;
     }
     try {
-      const [settings, model, rawVoices, history, secrets] = await Promise.all([
+      const [settings, model, rawVoices, history, secrets, dictation] = await Promise.all([
         getSettings(),
         getModelStatus(),
         listVoiceProfiles(),
         listGenerations(40),
         getProviderSecrets(),
+        getDictationStatus().catch(() => null),
       ]);
       const voices = rawVoices.map((voice) => ({
         ...voice,
@@ -166,6 +182,7 @@ export const useAppStore = create<StudioState>((set, get) => ({
         voices,
         history,
         secrets,
+        dictation,
         selectedVoiceId: voices[0]?.id ?? null,
         preview: false,
       });
@@ -196,6 +213,8 @@ export const useAppStore = create<StudioState>((set, get) => ({
   setCueInsertAt: (cueInsertAt) => set({ cueInsertAt }),
   insertCue: (payload) => set({ pendingCue: payload }),
   clearPendingCue: () => set({ pendingCue: null }),
+  insertText: (text) => set({ pendingInsert: text }),
+  clearPendingInsert: () => set({ pendingInsert: null }),
   setSelectedVoiceId: (selectedVoiceId) => set({ selectedVoiceId }),
   setActiveOutput: (activeOutput) => set({ activeOutput }),
   setDownload: (download) => set({ download }),
@@ -262,7 +281,8 @@ export const useAppStore = create<StudioState>((set, get) => ({
     set({ busy: "download", notice: null, download: null });
     try {
       const model = await downloadIndicf5Model(token, repo);
-      set({ model, busy: null, download: null, modelSetupOpen: false });
+      // Keep the setup guide open: dictation and the first voice come next.
+      set({ model, busy: null, download: null });
     } catch (error) {
       const appError = toAppError(error);
       set({
@@ -276,6 +296,31 @@ export const useAppStore = create<StudioState>((set, get) => ({
   stopDownload: async () => {
     await cancelModelDownload();
     set({ busy: null });
+  },
+  refreshDictation: async () => {
+    if (!isTauri()) return;
+    const dictation = await getDictationStatus().catch(() => get().dictation);
+    set({ dictation });
+  },
+  setDictationDownload: (dictationDownload) => set({ dictationDownload }),
+  startDictationDownload: async () => {
+    const current = get().dictation;
+    set({
+      notice: null,
+      dictationDownload: null,
+      dictation: current ? { ...current, state: "downloading" } : current,
+    });
+    try {
+      const dictation = await downloadDictationModel();
+      set({ dictation, dictationDownload: null });
+    } catch (error) {
+      const appError = toAppError(error);
+      set({
+        dictationDownload: null,
+        notice: appError.code === "DOWNLOAD_CANCELLED" ? null : appError.message,
+      });
+      await get().refreshDictation();
+    }
   },
   removeVoice: async (id) => {
     await deleteVoiceProfile(id);

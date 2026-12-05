@@ -84,7 +84,8 @@
     "cancel": "Cancel",
     "exportWav": "Export WAV",
     "chunks": "{count} chunks",
-    "characters": "{count} characters"
+    "characters": "{count} characters",
+    "noVoiceHint": "Enable a voice to generate speech."
   },
   "timeline": {
     "empty": "Add a line to start staging the script.",
@@ -138,8 +139,6 @@
     "setupBody": "Dev mode uses sidecar/.venv. For a self-contained engine binary, run npm run build:engine after the venv is ready.",
     "setupCommand": "npm run setup:engine && npm run build:engine"
   },
-
-
   "player": {
     "play": "Play",
     "pause": "Pause",
@@ -153,7 +152,6 @@
     "delete": "Delete",
     "empty": "Generated speech will appear here."
   },
-
   "settings": {
     "title": "Settings",
     "done": "Done",
@@ -234,5 +232,59 @@
     "clearToken": "Clear",
     "close": "Close",
     "scriptAssist": "Script assist"
+  },
+  "setup": {
+    "kicker": "Downloads & setup",
+    "title": "Get KuralStudio ready",
+    "intro": "Three steps. Everything runs on this computer: models download once, then work offline. Speech is only generated once a voice is enabled.",
+    "required": "Required",
+    "optional": "Optional",
+    "requiredToGenerate": "Activates the harness",
+    "installed": "Installed",
+    "downloading": "Downloading…",
+    "notInstalled": "Not installed",
+    "engineCloud": "Using a cloud engine",
+    "engineTitle": "Voice engine — IndicF5",
+    "engineBody": "Generates speech in Tamil, Hindi, Kannada, Malayalam and Telugu on this computer. One-time download of about {size} GB (voice model + vocoder).",
+    "engineStep1": "Open the IndicF5 page on Hugging Face and sign in (a free account is enough).",
+    "engineStep2": "Accept the model's terms of use on that page — the download is refused until you do.",
+    "engineStep3": "Create a Read token: Hugging Face → Settings → Access Tokens → New token → Read.",
+    "engineStep4": "Paste the token below and press Download. Keep the app open until it finishes; cancelling discards the partial download.",
+    "engineDownload": "Download IndicF5 (≈{size} GB)",
+    "advancedRepo": "Use a different compatible model (advanced)",
+    "cloudHint": "No GPU or disk to spare? You can use OpenAI, Gemini or Ollama instead.",
+    "dictationTitle": "Dictation — speak instead of type",
+    "dictationBody": "Speak Tamil, Hindi, Kannada, Malayalam or Telugu into the script editor and it is typed for you. Runs fully offline after a one-time download of about {size} GB (Whisper large-v3 turbo). No Hugging Face token needed. You can add this later from Downloads.",
+    "dictationMic": "The first time you dictate, your computer asks for microphone access — choose Allow. Audio never leaves this computer.",
+    "dictationDownload": "Download dictation (≈{size} GB)",
+    "dictationHowTo": "Use the microphone button under the script editor. It dictates in the selected voice's language.",
+    "oneAtATime": "Downloads run one at a time; this starts after the voice engine finishes.",
+    "voiceTitle": "Enable a voice",
+    "voiceBody": "The expression harness — pauses, delivery and line shape — becomes active once a voice is enabled. Add a short reference recording of a voice you have the right to use.",
+    "voiceTip1": "5–15 seconds of clean speech, one speaker, no music or echo.",
+    "voiceTip2": "Type exactly the words spoken in the clip, in the same language.",
+    "voiceTip3": "Optional: add style takes (excited, calm…) later from the voice's panel for stronger delivery.",
+    "voiceNone": "No voice yet",
+    "voicesReady": "{count} enabled",
+    "voiceAddAnother": "Add another voice",
+    "footerNeedEngine": "Install the voice engine (or choose a cloud engine in Settings) to continue.",
+    "footerNoVoice": "You can open the studio now; Generate unlocks once a voice is enabled.",
+    "footerReady": "All set. Reopen this page any time from the Downloads button.",
+    "openStudio": "Open the studio",
+    "downloadsButton": "Downloads & setup",
+    "tokenPlaceholder": "hf_… (Read token)"
+  },
+  "dictation": {
+    "start": "Dictate",
+    "stop": "Stop",
+    "listening": "Listening in {language}… click Stop when done",
+    "transcribing": "Transcribing…",
+    "needModel": "Dictation needs a one-time download. Open Downloads to add it.",
+    "denied": "Microphone access is blocked. Allow KuralStudio in your system's privacy settings (macOS: System Settings → Privacy & Security → Microphone; Windows: Settings → Privacy → Microphone), then try again.",
+    "missing": "No microphone was found. Connect one and try again.",
+    "unsupported": "This system's web view cannot record audio.",
+    "nothingHeard": "Nothing was heard. Speak closer to the microphone and try again.",
+    "busy": "Wait for speech generation to finish, then dictate.",
+    "hint": "Shortcut: {key}"
   }
 }

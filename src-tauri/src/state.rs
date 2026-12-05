@@ -14,6 +14,8 @@ pub struct AppState {
     pub jobs: Arc<JobControl>,
     download_cancel: Mutex<Option<CancellationToken>>,
     pub download_active: AtomicBool,
+    /// True while the running download is the dictation model.
+    pub dictation_downloading: AtomicBool,
     reload_engine_on_next_job: AtomicBool,
 }
 
@@ -40,6 +42,7 @@ impl AppState {
             jobs,
             download_cancel: Mutex::new(None),
             download_active: AtomicBool::new(false),
+            dictation_downloading: AtomicBool::new(false),
             reload_engine_on_next_job: AtomicBool::new(false),
         }
     }

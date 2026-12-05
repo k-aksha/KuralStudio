@@ -25,7 +25,10 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/voices/**", "$APPDATA/outputs/**"]
+        "scope": [
+          "$APPDATA/voices/**",
+          "$APPDATA/outputs/**"
+        ]
       }
     }
   },
@@ -39,9 +42,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/tts-engine"],
     "resources": {
-      "../sidecar/tts_worker.py": "tts_worker.py"
+      "../sidecar/tts_worker.py": "tts_worker.py",
+      "binaries/tts-engine/": "tts-engine/"
+    },
+    "macOS": {
+      "entitlements": "./Entitlements.plist"
     }
   }
 }

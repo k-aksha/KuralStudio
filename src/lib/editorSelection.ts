@@ -1,4 +1,16 @@
-/** Character offsets inside the script editor (silence glyphs count as 1). */
+/**
+ * Character offsets inside the script editor. They must match the document
+ * model in harness/cues.ts: a silence glyph counts as 1 and so does a <br>
+ * (it is a "\n" in the model). The trailing sentinel <br> counts as 0.
+ */
+
+/** Elements that stand for exactly one model character. */
+function isAtom(node: Node): boolean {
+  if (node.nodeType !== Node.ELEMENT_NODE) return false;
+  const el = node as HTMLElement;
+  if (el.dataset.silence) return true;
+  return el.tagName === "BR" && !el.dataset.sentinel;
+}
 
 export function getEditorOffsets(root: HTMLElement): { start: number; end: number } | null {
   const selection = window.getSelection();
@@ -44,8 +56,7 @@ function offsetFromRoot(root: HTMLElement, target: Node, targetOffset: number): 
       return false;
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
-      const el = node as HTMLElement;
-      if (el.dataset.silence) {
+      if (isAtom(node)) {
         total += 1;
         return false;
       }
@@ -64,8 +75,7 @@ function offsetFromRoot(root: HTMLElement, target: Node, targetOffset: number): 
 function nodeLength(node: Node): number {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent?.length ?? 0;
   if (node.nodeType === Node.ELEMENT_NODE) {
-    const el = node as HTMLElement;
-    if (el.dataset.silence) return 1;
+    if (isAtom(node)) return 1;
     let sum = 0;
     for (const child of Array.from(node.childNodes)) sum += nodeLength(child);
     return sum;
@@ -86,8 +96,7 @@ function pointFromOffset(
       return null;
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
-      const el = node as HTMLElement;
-      if (el.dataset.silence) {
+      if (isAtom(node)) {
         if (remaining === 0) {
           const parent = node.parentNode ?? root;
           return { node: parent, offset: indexOf(parent, node) };
