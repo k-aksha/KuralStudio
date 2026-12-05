@@ -193,6 +193,12 @@
         "contour": "statement",
         "emphasis": "none",
         "addWords": false
+      },
+      "local": {
+        "preferredStyleKey": "normal",
+        "speed": 1.0,
+        "cfgStrength": 2.0,
+        "postGain": 1.0
       }
     },
     {
@@ -229,6 +235,12 @@
         "contour": "statement",
         "emphasis": "content_words",
         "addWords": false
+      },
+      "local": {
+        "preferredStyleKey": "excited",
+        "speed": 1.1,
+        "cfgStrength": 2.45,
+        "postGain": 1.06
       }
     },
     {
@@ -265,6 +277,12 @@
         "contour": "statement",
         "emphasis": "none",
         "addWords": false
+      },
+      "local": {
+        "preferredStyleKey": "calm",
+        "speed": 0.9,
+        "cfgStrength": 1.85,
+        "postGain": 0.9
       }
     },
     {
@@ -301,6 +319,12 @@
         "contour": "statement",
         "emphasis": "content_words",
         "addWords": false
+      },
+      "local": {
+        "preferredStyleKey": "firm",
+        "speed": 1.0,
+        "cfgStrength": 2.5,
+        "postGain": 1.08
       }
     },
     {
@@ -337,6 +361,12 @@
         "contour": "statement",
         "emphasis": "none",
         "addWords": false
+      },
+      "local": {
+        "preferredStyleKey": "warm",
+        "speed": 0.98,
+        "cfgStrength": 2.15,
+        "postGain": 0.92
       }
     },
     {
@@ -373,6 +403,12 @@
         "contour": "statement",
         "emphasis": "none",
         "addWords": false
+      },
+      "local": {
+        "preferredStyleKey": "quiet",
+        "speed": 0.88,
+        "cfgStrength": 1.7,
+        "postGain": 0.78
       }
     },
     {
@@ -409,6 +445,12 @@
         "contour": "emphatic",
         "emphasis": "time_critical",
         "addWords": false
+      },
+      "local": {
+        "preferredStyleKey": "urgent",
+        "speed": 1.14,
+        "cfgStrength": 2.65,
+        "postGain": 1.1
       }
     },
     {

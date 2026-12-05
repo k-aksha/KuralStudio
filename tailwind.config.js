@@ -1,6 +1,17 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
+  // Mark / swatch classes are built at runtime (`ks-mark-delivery-${tag}`), so Tailwind
+  // cannot see them in source and would purge them from @layer components.
+  safelist: [
+    {
+      pattern:
+        /^ks-(mark-delivery|mark-shape|swatch)-(excited|calm|firm|warm|quiet|urgent|question|stress|aside)$/,
+    },
+    "ks-mark",
+    "ks-silence",
+    "ks-legend",
+  ],
   theme: {
     extend: {
       fontFamily: {

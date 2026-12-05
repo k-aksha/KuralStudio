@@ -58,6 +58,8 @@ pub fn run() {
             commands::voice_cmds::list_voice_profiles,
             commands::voice_cmds::preview_validate_audio,
             commands::voice_cmds::create_voice_profile,
+            commands::voice_cmds::upsert_voice_style_ref,
+            commands::voice_cmds::clear_voice_style_ref,
             commands::voice_cmds::delete_voice_profile,
             commands::tts_cmds::generate_speech,
             commands::tts_cmds::cancel_generation,

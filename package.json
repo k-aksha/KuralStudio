@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "setup:engine": "bash sidecar/setup_engine.sh",
-    "build:engine": "sidecar/.venv/bin/python sidecar/build_sidecar.py"
+    "build:engine": "sidecar/.venv/bin/python sidecar/build_sidecar.py",
+    "setup:engine:win": "powershell -ExecutionPolicy Bypass -File sidecar/setup_engine.ps1",
+    "build:engine:win": "sidecar\\.venv\\Scripts\\python.exe sidecar/build_sidecar.py"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

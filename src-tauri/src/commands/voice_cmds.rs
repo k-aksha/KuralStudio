@@ -2,7 +2,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::audio::{self, AudioValidationResult};
-use crate::db::NewVoiceProfile;
+use crate::db::{normalize_style_delivery, NewVoiceProfile, StyleRef};
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -77,9 +77,79 @@ pub fn create_voice_profile(
 }
 
 #[tauri::command]
+pub fn upsert_voice_style_ref(
+    state: State<'_, AppState>,
+    voice_id: String,
+    delivery: String,
+    source_audio_path: String,
+    ref_text: String,
+) -> Result<crate::db::VoiceProfile, AppError> {
+    let ref_text = ref_text.trim();
+    if ref_text.is_empty() {
+        return Err(AppError::io("Enter the words spoken in the style take."));
+    }
+    // Validate both inputs before they become part of a file name on disk.
+    let delivery = normalize_style_delivery(&delivery)?;
+    let voice = state
+        .db
+        .get_voice_profile(&voice_id)?
+        .ok_or_else(|| AppError::io("Choose a voice profile."))?;
+    // Use the id stored in the database, never the raw string from the webview.
+    let dest = state
+        .voices_dir()
+        .join(format!("{}_style_{delivery}.wav", voice.id));
+    let validation = audio::prepare_voice_file(std::path::Path::new(&source_audio_path), &dest)?;
+    let previous = voice
+        .style_refs
+        .get(&delivery)
+        .map(|s| s.audio_path.clone());
+    match state.db.upsert_voice_style_ref(
+        &voice.id,
+        &delivery,
+        StyleRef {
+            audio_path: dest.to_string_lossy().to_string(),
+            ref_text: ref_text.to_string(),
+            duration_sec: validation.duration_sec,
+        },
+    ) {
+        Ok(profile) => {
+            if let Some(old) = previous {
+                if old != dest.to_string_lossy() {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+            Ok(profile)
+        }
+        Err(error) => {
+            // Keep the file if it is still the take the database points at.
+            if previous.as_deref() != Some(&*dest.to_string_lossy()) {
+                let _ = std::fs::remove_file(&dest);
+            }
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+pub fn clear_voice_style_ref(
+    state: State<'_, AppState>,
+    voice_id: String,
+    delivery: String,
+) -> Result<crate::db::VoiceProfile, AppError> {
+    let (profile, removed) = state.db.clear_voice_style_ref(&voice_id, &delivery)?;
+    if let Some(path) = removed {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
 pub fn delete_voice_profile(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
     if let Some(deleted) = state.db.delete_voice_profile(&id)? {
         let _ = std::fs::remove_file(deleted.audio_path);
+        for path in deleted.style_audio_paths {
+            let _ = std::fs::remove_file(path);
+        }
         for path in deleted.generation_audio_paths {
             let _ = std::fs::remove_file(path);
         }

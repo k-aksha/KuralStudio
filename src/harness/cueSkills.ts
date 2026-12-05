@@ -155,7 +155,7 @@ export function composeModelInstructions(deliveryId: string, shapeId: string): s
   return parts.join("\n\n");
 }
 
-export type ExpressionSupport = "full" | "local_reshape" | "best_effort";
+export type ExpressionSupport = "full" | "local_conditioned" | "best_effort";
 
 export function expressionSupportForProvider(
   provider: "local" | "openai" | "gemini" | "ollama",
@@ -167,6 +167,6 @@ export function expressionSupportForProvider(
     case "ollama":
       return "best_effort";
     default:
-      return "local_reshape";
+      return "local_conditioned";
   }
 }

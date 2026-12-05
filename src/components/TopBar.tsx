@@ -22,7 +22,7 @@ export function TopBar() {
           : model?.modelName || "IndicF5";
 
   return (
-    <header className="relative z-20 flex h-14 shrink-0 items-center justify-between border-b border-white/[0.06] bg-surface/90 px-5 backdrop-blur-md">
+    <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-white/[0.06] bg-surface/90 px-5 backdrop-blur-md">
       <div className="flex items-center gap-3">
         <img
           src={mark}

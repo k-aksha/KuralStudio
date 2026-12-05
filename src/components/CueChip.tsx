@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
-import { cueLabelKey, type CuePayload } from "../harness/cues";
+import { cueLabelKey, SILENCE_GLYPH, type CuePayload } from "../harness/cues";
+import type { SilenceKind } from "../harness/parse";
 import { translate, type Language } from "../i18n";
 
 const toneClass: Record<CuePayload["type"], string> = {
@@ -30,6 +31,13 @@ export function CueChip({
     <span
       className={`inline-flex max-w-full items-center gap-1 rounded-pill border px-2.5 py-1 text-[11px] font-medium ${toneClass[cueType]} ${className}`}
     >
+      {cueType === "silence" ? (
+        <span
+          className="ks-chip-glyph"
+          aria-hidden
+          dangerouslySetInnerHTML={{ __html: SILENCE_GLYPH[tag as SilenceKind] }}
+        />
+      ) : null}
       <span className="truncate">{label}</span>
       {removable ? (
         <button

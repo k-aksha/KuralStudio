@@ -8,7 +8,9 @@ use uuid::Uuid;
 use crate::audio::{self, StitchPiece};
 use crate::db::NewGeneration;
 use crate::engine::cloud;
+use crate::engine::SynthOptions;
 use crate::error::AppError;
+use crate::expression::{adapt_local, resolve_style_ref};
 use crate::harness::{prepare_script, RenderItem};
 use crate::state::AppState;
 
@@ -141,14 +143,25 @@ pub async fn generate_speech(
                     if cloud {
                         cloud::synthesize(&settings, score, &path).await?;
                     } else {
-                        // Local IndicF5: silence stitch + text reshape only (no style API).
+                        let plan = adapt_local(score);
+                        let (ref_audio, ref_text) = resolve_style_ref(
+                            &plan,
+                            &voice.audio_path,
+                            &voice.ref_text,
+                            &voice.style_refs,
+                        );
                         state
                             .engine
                             .synthesize_chunk(
                                 chunk,
-                                std::path::Path::new(&voice.audio_path),
-                                &voice.ref_text,
+                                std::path::Path::new(ref_audio),
+                                ref_text,
                                 &path,
+                                SynthOptions {
+                                    speed: plan.speed,
+                                    cfg_strength: plan.cfg_strength,
+                                    post_gain: plan.post_gain,
+                                },
                             )
                             .await?;
                     }

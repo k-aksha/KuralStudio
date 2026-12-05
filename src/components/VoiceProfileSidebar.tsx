@@ -4,6 +4,7 @@ import { isTauri, toAppError } from "../api/tauri";
 import { translate } from "../i18n";
 import { useAppStore } from "../store/useAppStore";
 import type { VoiceProfile } from "../types/ipc";
+import { StyleTakesPanel } from "./StyleTakesPanel";
 
 const SCRIPT_LABEL: Record<VoiceProfile["scriptLanguage"], string> = {
   ta: "voice.tamil",
@@ -75,6 +76,7 @@ export function VoiceProfileSidebar() {
                     <Trash2 size={14} />
                   </button>
                 </div>
+                {selected ? <StyleTakesPanel voice={voice} /> : null}
               </li>
             );
           })}

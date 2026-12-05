@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS voice_profiles (
     ref_text TEXT NOT NULL,
     duration_sec REAL NOT NULL,
     created_at TEXT NOT NULL,
-    script_language TEXT NOT NULL DEFAULT 'ta'
+    script_language TEXT NOT NULL DEFAULT 'ta',
+    style_refs TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS generations (
@@ -210,6 +212,14 @@ pub struct AppSettings {
     pub active_model_path: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleRef {
+    pub audio_path: String,
+    pub ref_text: String,
+    pub duration_sec: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceProfile {
@@ -220,6 +230,7 @@ pub struct VoiceProfile {
     pub duration_sec: f64,
     pub created_at: String,
     pub script_language: ScriptLanguage,
+    pub style_refs: BTreeMap<String, StyleRef>,
 }
 
 #[derive(Debug, Clone)]
@@ -258,6 +269,7 @@ pub struct NewGeneration {
 #[derive(Debug, Clone)]
 pub struct DeletedVoice {
     pub audio_path: String,
+    pub style_audio_paths: Vec<String>,
     pub generation_audio_paths: Vec<String>,
 }
 
@@ -473,8 +485,8 @@ impl Database {
     ) -> Result<VoiceProfile, AppError> {
         let conn = self.lock();
         conn.execute(
-            "INSERT INTO voice_profiles (id, name, audio_path, ref_text, duration_sec, created_at, script_language)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO voice_profiles (id, name, audio_path, ref_text, duration_sec, created_at, script_language, style_refs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 id,
                 voice.name,
@@ -482,7 +494,8 @@ impl Database {
                 voice.ref_text,
                 voice.duration_sec,
                 created_at,
-                voice.script_language.as_str()
+                voice.script_language.as_str(),
+                "{}"
             ],
         )?;
         Ok(VoiceProfile {
@@ -493,6 +506,7 @@ impl Database {
             duration_sec: voice.duration_sec,
             created_at: created_at.to_string(),
             script_language: voice.script_language,
+            style_refs: BTreeMap::new(),
         })
     }
 
@@ -500,7 +514,7 @@ impl Database {
     pub fn list_voice_profiles(&self) -> Result<Vec<VoiceProfile>, AppError> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, name, audio_path, ref_text, duration_sec, created_at, script_language
+            "SELECT id, name, audio_path, ref_text, duration_sec, created_at, script_language, style_refs
              FROM voice_profiles
              ORDER BY created_at DESC",
         )?;
@@ -514,7 +528,7 @@ impl Database {
         let conn = self.lock();
         let profile = conn
             .query_row(
-                "SELECT id, name, audio_path, ref_text, duration_sec, created_at, script_language
+                "SELECT id, name, audio_path, ref_text, duration_sec, created_at, script_language, style_refs
                  FROM voice_profiles WHERE id = ?1",
                 params![id],
                 map_voice,
@@ -523,20 +537,73 @@ impl Database {
         Ok(profile)
     }
 
+    pub fn upsert_voice_style_ref(
+        &self,
+        voice_id: &str,
+        delivery: &str,
+        style: StyleRef,
+    ) -> Result<VoiceProfile, AppError> {
+        let delivery = normalize_style_delivery(delivery)?;
+        let mut profile = self
+            .get_voice_profile(voice_id)?
+            .ok_or_else(|| AppError::io("Choose a voice profile."))?;
+        profile.style_refs.insert(delivery, style);
+        self.write_style_refs(voice_id, &profile.style_refs)?;
+        Ok(profile)
+    }
+
+    pub fn clear_voice_style_ref(
+        &self,
+        voice_id: &str,
+        delivery: &str,
+    ) -> Result<(VoiceProfile, Option<String>), AppError> {
+        let delivery = normalize_style_delivery(delivery)?;
+        let mut profile = self
+            .get_voice_profile(voice_id)?
+            .ok_or_else(|| AppError::io("Choose a voice profile."))?;
+        let removed = profile
+            .style_refs
+            .remove(&delivery)
+            .map(|style| style.audio_path);
+        self.write_style_refs(voice_id, &profile.style_refs)?;
+        Ok((profile, removed))
+    }
+
+    fn write_style_refs(
+        &self,
+        voice_id: &str,
+        style_refs: &BTreeMap<String, StyleRef>,
+    ) -> Result<(), AppError> {
+        let json = serde_json::to_string(style_refs).map_err(|_| AppError::db("style refs"))?;
+        let conn = self.lock();
+        let updated = conn.execute(
+            "UPDATE voice_profiles SET style_refs = ?1 WHERE id = ?2",
+            params![json, voice_id],
+        )?;
+        if updated == 0 {
+            return Err(AppError::io("Choose a voice profile."));
+        }
+        Ok(())
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn delete_voice_profile(&self, id: &str) -> Result<Option<DeletedVoice>, AppError> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        let audio_path: Option<String> = tx
+        let row: Option<(String, String)> = tx
             .query_row(
-                "SELECT audio_path FROM voice_profiles WHERE id = ?1",
+                "SELECT audio_path, style_refs FROM voice_profiles WHERE id = ?1",
                 params![id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some(audio_path) = audio_path else {
+        let Some((audio_path, style_refs_json)) = row else {
             return Ok(None);
         };
+        let style_audio_paths = parse_style_refs(&style_refs_json)
+            .into_values()
+            .map(|style| style.audio_path)
+            .collect::<Vec<_>>();
         let mut stmt =
             tx.prepare("SELECT audio_path FROM generations WHERE voice_profile_id = ?1")?;
         let generation_audio_paths = stmt
@@ -547,6 +614,7 @@ impl Database {
         tx.commit()?;
         Ok(Some(DeletedVoice {
             audio_path,
+            style_audio_paths,
             generation_audio_paths,
         }))
     }
@@ -655,10 +723,14 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
     let mut stmt = conn.prepare("PRAGMA table_info(voice_profiles)")?;
     let mut rows = stmt.query([])?;
     let mut has_language = false;
+    let mut has_style_refs = false;
     while let Some(row) = rows.next()? {
         let name: String = row.get(1)?;
         if name == "script_language" {
             has_language = true;
+        }
+        if name == "style_refs" {
+            has_style_refs = true;
         }
     }
     if !has_language {
@@ -667,7 +739,30 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
             [],
         )?;
     }
+    if !has_style_refs {
+        conn.execute(
+            "ALTER TABLE voice_profiles ADD COLUMN style_refs TEXT NOT NULL DEFAULT '{}'",
+            [],
+        )?;
+    }
     Ok(())
+}
+
+/// Deliveries that can carry a style take. Also used to build file names,
+/// so anything outside this list must be rejected before touching disk.
+pub const STYLE_DELIVERIES: [&str; 6] = ["excited", "calm", "firm", "warm", "quiet", "urgent"];
+
+pub fn normalize_style_delivery(delivery: &str) -> Result<String, AppError> {
+    let delivery = delivery.trim().to_ascii_lowercase();
+    if STYLE_DELIVERIES.contains(&delivery.as_str()) {
+        Ok(delivery)
+    } else {
+        Err(AppError::io("Choose a valid delivery style for this take."))
+    }
+}
+
+fn parse_style_refs(raw: &str) -> BTreeMap<String, StyleRef> {
+    serde_json::from_str(raw).unwrap_or_default()
 }
 
 fn put_setting(conn: &Connection, key: &str, value: &str) -> Result<(), AppError> {
@@ -685,6 +780,7 @@ fn remove_setting(conn: &Connection, key: &str) -> Result<(), AppError> {
 }
 
 fn map_voice(row: &rusqlite::Row<'_>) -> rusqlite::Result<VoiceProfile> {
+    let style_refs_raw: String = row.get(7).unwrap_or_else(|_| "{}".into());
     Ok(VoiceProfile {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -693,6 +789,7 @@ fn map_voice(row: &rusqlite::Row<'_>) -> rusqlite::Result<VoiceProfile> {
         duration_sec: row.get(4)?,
         created_at: row.get(5)?,
         script_language: ScriptLanguage::parse(&row.get::<_, String>(6)?).unwrap_or(ScriptLanguage::Ta),
+        style_refs: parse_style_refs(&style_refs_raw),
     })
 }
 
@@ -840,6 +937,46 @@ mod tests {
         let stamp = db.consent_timestamp().unwrap().expect("timestamp");
         DateTime::parse_from_rfc3339(&stamp).expect("iso-8601");
         assert!(stamp.ends_with('Z'));
+        drop(db);
+        cleanup(dir);
+    }
+
+    #[test]
+    fn style_delivery_rejects_paths_and_unknown_names() {
+        assert_eq!(normalize_style_delivery(" Excited ").unwrap(), "excited");
+        for bad in ["", "normal", "../../x", "..\\x", "calm/../x", "c:alm"] {
+            assert!(normalize_style_delivery(bad).is_err(), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn style_refs_round_trip_and_clear() {
+        let (db, dir) = temp_database();
+        let voice = db
+            .insert_voice_profile(NewVoiceProfile {
+                name: "style".into(),
+                audio_path: "/voices/base.wav".into(),
+                ref_text: "வணக்கம்".into(),
+                duration_sec: 5.0,
+                script_language: ScriptLanguage::Ta,
+            })
+            .unwrap();
+        assert!(voice.style_refs.is_empty());
+        let updated = db
+            .upsert_voice_style_ref(
+                &voice.id,
+                "excited",
+                StyleRef {
+                    audio_path: "/voices/excited.wav".into(),
+                    ref_text: "சந்தோஷம்".into(),
+                    duration_sec: 6.0,
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.style_refs["excited"].audio_path, "/voices/excited.wav");
+        let (cleared, removed) = db.clear_voice_style_ref(&voice.id, "excited").unwrap();
+        assert!(cleared.style_refs.is_empty());
+        assert_eq!(removed.as_deref(), Some("/voices/excited.wav"));
         drop(db);
         cleanup(dir);
     }

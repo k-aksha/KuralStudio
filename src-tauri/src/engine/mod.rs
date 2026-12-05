@@ -14,6 +14,23 @@ use crate::error::AppError;
 pub mod cloud;
 pub mod sidecar;
 
+#[derive(Debug, Clone, Copy)]
+pub struct SynthOptions {
+    pub speed: f64,
+    pub cfg_strength: f64,
+    pub post_gain: f64,
+}
+
+impl Default for SynthOptions {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            cfg_strength: 2.0,
+            post_gain: 1.0,
+        }
+    }
+}
+
 #[async_trait]
 pub trait TtsEngine: Send + Sync {
     async fn ensure_loaded(&self, model_dir: &Path, device: &str) -> Result<(), AppError>;
@@ -23,6 +40,7 @@ pub trait TtsEngine: Send + Sync {
         ref_audio_path: &Path,
         ref_text: &str,
         output_wav_path: &Path,
+        options: SynthOptions,
     ) -> Result<f64, AppError>;
     async fn unload(&self) -> Result<(), AppError>;
     async fn shutdown(&self) -> Result<(), AppError>;
@@ -168,6 +186,7 @@ impl TtsEngine for NullEngine {
         _ref_audio_path: &Path,
         _ref_text: &str,
         output_wav_path: &Path,
+        _options: SynthOptions,
     ) -> Result<f64, AppError> {
         if let Some(parent) = output_wav_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -210,17 +229,25 @@ pub fn worker_python(script: &Path) -> PathBuf {
         let Some(current) = dir.as_ref() else {
             break;
         };
-        for candidate in [
-            current.join(".venv/bin/python"),
-            current.join("sidecar/.venv/bin/python"),
-        ] {
+        for venv in [current.join(".venv"), current.join("sidecar").join(".venv")] {
+            let candidate = venv_python(&venv);
             if candidate.is_file() {
                 return candidate;
             }
         }
         dir = current.parent().map(|path| path.to_path_buf());
     }
-    PathBuf::from("python3")
+    // On Windows `python3` is usually the Microsoft Store alias; `python` is the real one.
+    PathBuf::from(if cfg!(windows) { "python" } else { "python3" })
+}
+
+/// Interpreter inside a venv: `Scripts\python.exe` on Windows, `bin/python` elsewhere.
+fn venv_python(venv: &Path) -> PathBuf {
+    if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
+    }
 }
 
 pub fn worker_script(app: &AppHandle) -> PathBuf {

@@ -95,6 +95,146 @@ body {
   .ks-progress-fill {
     @apply h-full rounded-pill bg-gradient-to-r from-gold to-gold-soft;
   }
+
+  .ks-script-editor:empty::before,
+  .ks-script-editor[data-placeholder]:not(:focus):has(br:only-child)::before {
+    content: attr(data-placeholder);
+    color: rgb(139 139 139 / 0.7);
+    pointer-events: none;
+  }
+
+  .ks-silence {
+    @apply mx-1 inline-flex h-6 min-w-6 translate-y-[-1px] items-center justify-center rounded-md border border-gold/35 bg-gold/15 px-1 align-middle text-gold select-none;
+  }
+
+  .ks-silence svg,
+  .ks-chip-glyph svg {
+    display: block;
+    width: 12px;
+    height: 12px;
+  }
+
+  .ks-chip-glyph {
+    @apply inline-flex shrink-0 items-center text-current;
+  }
+
+  .ks-silence-beat {
+    @apply text-gold;
+  }
+
+  .ks-silence-pause {
+    color: #ffd166;
+  }
+
+  .ks-silence-breath {
+    color: #7ddc9a;
+  }
+
+  .ks-silence-long {
+    color: #ff8a3d;
+  }
+
+  .ks-mark {
+    @apply rounded-sm box-decoration-clone px-0.5;
+  }
+
+  /* Text color is the primary signal; tint + left bar reinforce it. */
+  .ks-mark-delivery-excited {
+    color: #ff8a3d !important;
+    background: rgb(255 107 0 / 0.16);
+    box-shadow: inset 3px 0 0 0 #ff6b00;
+  }
+
+  .ks-mark-delivery-calm {
+    color: #62bdf2 !important;
+    background: rgb(74 144 186 / 0.16);
+    box-shadow: inset 3px 0 0 0 #4a90ba;
+  }
+
+  .ks-mark-delivery-firm {
+    color: #7ddc9a !important;
+    background: rgb(60 180 110 / 0.14);
+    box-shadow: inset 3px 0 0 0 #3cb46e;
+  }
+
+  .ks-mark-delivery-warm {
+    color: #ffd166 !important;
+    background: rgb(240 190 60 / 0.16);
+    box-shadow: inset 3px 0 0 0 #f0be3c;
+  }
+
+  .ks-mark-delivery-quiet {
+    color: #b3a6ff !important;
+    background: rgb(120 100 220 / 0.16);
+    box-shadow: inset 3px 0 0 0 #7a6fad;
+  }
+
+  .ks-mark-delivery-urgent {
+    color: #ff6b6b !important;
+    background: rgb(255 70 70 / 0.16);
+    box-shadow: inset 3px 0 0 0 #ff4646;
+  }
+
+  .ks-mark-shape-question {
+    @apply underline decoration-2 underline-offset-4;
+    text-decoration-color: rgb(255 200 80 / 0.85);
+  }
+
+  .ks-mark-shape-stress {
+    @apply font-semibold;
+    letter-spacing: 0.01em;
+  }
+
+  .ks-mark-shape-aside {
+    @apply italic;
+  }
+
+  /* Shape-only marks also recolor the text (delivery color wins when both are set). */
+  .ks-mark-shape-question:not([data-delivery]) {
+    color: #f5b942 !important;
+  }
+
+  .ks-mark-shape-stress:not([data-delivery]) {
+    color: #ff9ed1 !important;
+  }
+
+  .ks-mark-shape-aside:not([data-delivery]) {
+    color: #9aa4b2 !important;
+  }
+
+  .ks-swatch {
+    @apply inline-block h-2.5 w-2.5 shrink-0 rounded-sm;
+  }
+
+  .ks-swatch-excited {
+    background: #ff8a3d;
+  }
+
+  .ks-swatch-calm {
+    background: #62bdf2;
+  }
+
+  .ks-swatch-firm {
+    background: #7ddc9a;
+  }
+
+  .ks-swatch-warm {
+    background: #ffd166;
+  }
+
+  .ks-swatch-quiet {
+    background: #b3a6ff;
+  }
+
+  .ks-swatch-urgent {
+    background: #ff6b6b;
+  }
+
+  .ks-legend-scroll {
+    max-height: 7.5rem;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
 }
 
 .player-scrubber::-webkit-slider-runnable-track {

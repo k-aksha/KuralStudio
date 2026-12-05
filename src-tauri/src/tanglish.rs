@@ -73,6 +73,62 @@ const TA_LEXICON: &[(&str, &str)] = &[
     ("boss", "பாஸ்"),
     ("friend", "ஃபிரண்ட்"),
     ("family", "ஃபேமிலி"),
+    ("otp", "ஓடிபி"),
+    ("pin", "பின்"),
+    ("sms", "எஸ்எம்எஸ்"),
+    ("id", "ஐடி"),
+    ("api", "ஏபிஐ"),
+    ("url", "யூஆர்எல்"),
+    ("pdf", "பிடிஎஃப்"),
+    ("login", "லாகின்"),
+    ("logout", "லாக்அவுட்"),
+    ("signup", "சைன்அப்"),
+    ("username", "யூஸர்நேம்"),
+    ("payment", "பேமெண்ட்"),
+    ("refund", "ரிஃபண்ட்"),
+    ("invoice", "இன்வாய்ஸ்"),
+    ("receipt", "ரிசீட்"),
+    ("coupon", "கூப்பன்"),
+    ("offer", "ஆஃபர்"),
+    ("discount", "டிஸ்கவுண்ட்"),
+    ("cart", "கார்ட்"),
+    ("checkout", "செக்அவுட்"),
+    ("shipping", "ஷிப்பிங்"),
+    ("tracking", "ட்ராக்கிங்"),
+    ("customer", "கஸ்டமர்"),
+    ("support", "சப்போர்ட்"),
+    ("service", "சர்வீஸ்"),
+    ("update", "அப்டேட்"),
+    ("download", "டவுன்லோட்"),
+    ("upload", "அப்லோட்"),
+    ("link", "லிங்க்"),
+    ("click", "கிளிக்"),
+    ("button", "பட்டன்"),
+    ("screen", "ஸ்க்ரீன்"),
+    ("battery", "பேட்டரி"),
+    ("charger", "சார்ஜர்"),
+    ("signal", "சிக்னல்"),
+    ("network", "நெட்வொர்க்"),
+    ("data", "டேட்டா"),
+    ("recharge", "ரிசார்ஜ்"),
+    ("balance", "பேலன்ஸ்"),
+    ("transfer", "ட்ரான்ஸ்ஃபர்"),
+    ("upi", "யூபிஐ"),
+    ("gpay", "ஜிபே"),
+    ("paytm", "பேடிஎம்"),
+    ("zoom", "ஜூம்"),
+    ("teams", "டீம்ஸ்"),
+    ("slack", "ஸ்லாக்"),
+    ("deadline", "டெட்லைன்"),
+    ("project", "ப்ராஜெக்ட்"),
+    ("manager", "மேனேஜர்"),
+    ("client", "கிளையண்ட்"),
+    ("feedback", "ஃபீட்பேக்"),
+    ("review", "ரிவ்யூ"),
+    ("rating", "ரேட்டிங்"),
+    ("location", "லொகேஷன்"),
+    ("map", "மேப்"),
+    ("gps", "ஜிபிஎஸ்"),
 ];
 
 const HI_LEXICON: &[(&str, &str)] = &[
@@ -111,18 +167,20 @@ pub fn assist_latin_words(text: &str, language: ScriptLanguage) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
+        // Latin runs (and alphanumerics like OTP2) are rewritten / isolated as spans.
         if ch.is_ascii_alphabetic() {
             let mut word = String::new();
             word.push(ch);
             while let Some(next) = chars.peek().copied() {
-                if next.is_ascii_alphabetic() || next == '\'' {
+                if next.is_ascii_alphabetic() || next.is_ascii_digit() || next == '\'' {
                     word.push(chars.next().unwrap());
                 } else {
                     break;
                 }
             }
-            let replaced = lookup(&word, lexicon).unwrap_or_else(|| isolate_latin(&word, language));
-            // Keep Tamil/Indic letters from gluing to Latin leftovers.
+            let replaced = lookup_token(&word, lexicon)
+                .unwrap_or_else(|| isolate_latin(&word, language));
+            // Keep Indic letters from gluing to Latin / phonetic spans.
             if out
                 .chars()
                 .last()
@@ -145,19 +203,30 @@ pub fn assist_latin_words(text: &str, language: ScriptLanguage) -> String {
     out
 }
 
-fn lookup(word: &str, lexicon: &[(&str, &str)]) -> Option<String> {
+fn lookup_token(word: &str, lexicon: &[(&str, &str)]) -> Option<String> {
     let key = word.to_ascii_lowercase();
+    if let Some(spoken) = lookup_exact(&key, lexicon) {
+        return Some(spoken);
+    }
+    // Strip trailing digits (OTP2 → OTP) then look up the letter stem.
+    let stem: String = key.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
+    let suffix: String = key.chars().skip_while(|ch| ch.is_ascii_alphabetic()).collect();
+    if stem.is_empty() || suffix.is_empty() {
+        return None;
+    }
+    lookup_exact(&stem, lexicon).map(|spoken| format!("{spoken}{suffix}"))
+}
+
+fn lookup_exact(key: &str, lexicon: &[(&str, &str)]) -> Option<String> {
     lexicon
         .iter()
         .find(|(english, _)| *english == key)
         .map(|(_, spoken)| (*spoken).to_string())
 }
 
-fn isolate_latin(word: &str, language: ScriptLanguage) -> String {
-    match language {
-        ScriptLanguage::Ta | ScriptLanguage::Hi => word.to_string(),
-        _ => word.to_string(),
-    }
+fn isolate_latin(word: &str, _language: ScriptLanguage) -> String {
+    // Keep unknown English in Latin letters so IndicF5 treats the span as a unit.
+    word.to_string()
 }
 
 #[cfg(test)]
@@ -175,5 +244,16 @@ mod tests {
     fn hindi_meeting_maps() {
         let out = assist_latin_words("कल meeting है", ScriptLanguage::Hi);
         assert!(out.contains("मीटिंग"));
+    }
+
+    #[test]
+    fn tamil_otp_and_unknown_latin_span() {
+        let out = assist_latin_words("உங்கள் OTP வந்துருச்சு", ScriptLanguage::Ta);
+        assert!(out.contains("ஓடிபி"));
+        let mixed = assist_latin_words("நான் Zomatoல order பண்ணேன்", ScriptLanguage::Ta);
+        assert!(mixed.contains("ஆர்டர்"));
+        assert!(mixed.contains("Zomato") || mixed.contains("zomato") || mixed.to_ascii_lowercase().contains("zomato"));
+        // Latin span is isolated from Tamil agglutination glue.
+        assert!(!mixed.contains("Zomatoல") && !mixed.contains("zomatoல"));
     }
 }

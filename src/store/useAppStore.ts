@@ -149,13 +149,17 @@ export const useAppStore = create<StudioState>((set, get) => ({
       return;
     }
     try {
-      const [settings, model, voices, history, secrets] = await Promise.all([
+      const [settings, model, rawVoices, history, secrets] = await Promise.all([
         getSettings(),
         getModelStatus(),
         listVoiceProfiles(),
         listGenerations(40),
         getProviderSecrets(),
       ]);
+      const voices = rawVoices.map((voice) => ({
+        ...voice,
+        styleRefs: voice.styleRefs ?? {},
+      }));
       set({
         settings,
         model,
@@ -171,7 +175,10 @@ export const useAppStore = create<StudioState>((set, get) => ({
   },
   refreshVoices: async () => {
     if (!isTauri()) return;
-    const voices = await listVoiceProfiles();
+    const voices = (await listVoiceProfiles()).map((voice) => ({
+      ...voice,
+      styleRefs: voice.styleRefs ?? {},
+    }));
     set({ voices });
   },
   refreshHistory: async () => {
@@ -272,7 +279,10 @@ export const useAppStore = create<StudioState>((set, get) => ({
   },
   removeVoice: async (id) => {
     await deleteVoiceProfile(id);
-    const voices = await listVoiceProfiles();
+    const voices = (await listVoiceProfiles()).map((voice) => ({
+      ...voice,
+      styleRefs: voice.styleRefs ?? {},
+    }));
     const history = await listGenerations(40);
     set((state) => ({
       voices,

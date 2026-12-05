@@ -15,6 +15,19 @@ os.environ.setdefault("TQDM_DISABLE", "1")
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
+
+def _force_utf8(stream, errors: str) -> None:
+    """Pipes default to the locale codec on Windows (cp1252); the protocol is UTF-8."""
+    try:
+        stream.reconfigure(encoding="utf-8", errors=errors)
+    except (AttributeError, ValueError):
+        pass
+
+
+_force_utf8(sys.stdin, "replace")
+_force_utf8(sys.stdout, "strict")
+_force_utf8(sys.stderr, "backslashreplace")
+
 PROTOCOL_STDOUT = sys.stdout
 sys.stdout = sys.stderr
 
@@ -31,9 +44,15 @@ def log(message: str) -> None:
 
 
 def read_stdin() -> None:
-    for line in sys.stdin:
-        INBOX.put(line)
-    INBOX.put(None)
+    # Always signal end-of-input so main() exits instead of waiting forever
+    # if the reader thread dies (e.g. a decode error).
+    try:
+        for line in sys.stdin:
+            INBOX.put(line)
+    except Exception as exc:
+        log(f"stdin reader stopped: {exc}")
+    finally:
+        INBOX.put(None)
 
 
 def reply(payload: dict) -> None:
@@ -95,8 +114,13 @@ def install_offline_hub(model_dir: str) -> str:
     return vocos_dir
 
 
+_AUDIO_PATCHED = False
+_TORCH_PATCHED = False
+
+
 def install_soundfile_audio() -> None:
     """TorchAudio 2.9+ needs TorchCodec. Route load/save through soundfile instead."""
+    global _AUDIO_PATCHED
     import numpy as np
     import soundfile as sf
     import torch
@@ -153,16 +177,36 @@ def install_soundfile_audio() -> None:
         torchcodec_api.save_with_torchcodec = save
     except Exception as exc:
         log(f"warning: could not patch torchaudio._torchcodec: {exc}")
+    _AUDIO_PATCHED = True
 
 
 def disable_torch_compile() -> None:
-    """IndicF5 wraps the model in torch.compile; skip that for a faster first load."""
+    """Skip torch.compile and torch.jit.script — both break in the frozen Mac engine."""
+    global _TORCH_PATCHED
     import torch
 
-    def identity(module, *args, **kwargs):
+    def identity(module=None, *args, **kwargs):
+        if module is None:
+            return lambda fn: fn
         return module
 
     torch.compile = identity
+    # x_transformers decorates softclamp with @torch.jit.script at import time.
+    # PyInstaller has no .py sources, so scripting crashes the packaged sidecar.
+    try:
+        torch.jit.script = identity
+        torch.jit.script_method = identity
+    except Exception as exc:
+        log(f"warning: could not patch torch.jit.script: {exc}")
+    _TORCH_PATCHED = True
+
+
+def prepare_runtime() -> None:
+    """Apply audio + torch patches before any model import."""
+    if not _TORCH_PATCHED:
+        disable_torch_compile()
+    if not _AUDIO_PATCHED:
+        install_soundfile_audio()
 
 
 def load_local_weights(model, model_dir: str) -> None:
@@ -204,7 +248,7 @@ def apply_state(module, state: dict, label: str) -> None:
 def load_model(model_dir: str, requested: str) -> str:
     global MODEL, MODEL_DIR, DEVICE, REQUESTED
     try:
-        import torch
+        prepare_runtime()
         from transformers import AutoModel
     except ModuleNotFoundError as exc:
         missing = exc.name or "a required package"
@@ -216,8 +260,6 @@ def load_model(model_dir: str, requested: str) -> str:
     MODEL_DIR = model_dir
     device = choose_device(REQUESTED)
     install_offline_hub(model_dir)
-    install_soundfile_audio()
-    disable_torch_compile()
     model = AutoModel.from_pretrained(
         model_dir,
         trust_remote_code=True,
@@ -339,13 +381,57 @@ def fade_in(audio, sample_rate: int, fade_ms: int = 12):
     return out
 
 
-def run_inference(text: str, ref_audio_path: str, ref_text: str):
+def run_inference(
+    text: str,
+    ref_audio_path: str,
+    ref_text: str,
+    speed: float = 1.0,
+    cfg_strength: float = 2.0,
+):
+    """Returns (audio, speed_applied_by_model)."""
     if MODEL is None:
         raise RuntimeError("The Tamil voice model is not loaded.")
-    try:
-        return MODEL(text, ref_audio_path=ref_audio_path, ref_text=ref_text)
-    except TypeError:
-        return MODEL.generate(text, ref_audio_path=ref_audio_path, ref_text=ref_text)
+    base = dict(ref_audio_path=ref_audio_path, ref_text=ref_text)
+    attempts = [
+        (dict(base, speed=float(speed), cfg_strength=float(cfg_strength)), True),
+        (dict(base, speed=float(speed)), True),
+        (base, False),
+    ]
+    last_type_error = None
+    for kwargs, speed_in_model in attempts:
+        try:
+            return MODEL(text, **kwargs), speed_in_model
+        except TypeError as exc:
+            last_type_error = exc
+            try:
+                return MODEL.generate(text, **kwargs), speed_in_model
+            except TypeError as gen_exc:
+                last_type_error = gen_exc
+                continue
+    raise RuntimeError(
+        f"The Tamil voice model rejected the speech request: {last_type_error}"
+    )
+
+
+def apply_post_fx(audio, speed: float = 1.0, post_gain: float = 1.0, stretch_speed: bool = False):
+    import numpy as np
+
+    out = np.asarray(audio, dtype=np.float32).reshape(-1)
+    speed = float(speed) if speed and speed > 0 else 1.0
+    gain = float(post_gain) if post_gain and post_gain > 0 else 1.0
+    # Resample only when the model ignored speed.
+    if stretch_speed and abs(speed - 1.0) > 0.02:
+        n = max(1, int(round(len(out) / speed)))
+        if n != len(out) and len(out) > 1:
+            x_old = np.linspace(0.0, 1.0, num=len(out), endpoint=False)
+            x_new = np.linspace(0.0, 1.0, num=n, endpoint=False)
+            out = np.interp(x_new, x_old, out).astype(np.float32)
+    if abs(gain - 1.0) > 0.01:
+        out = out * gain
+        peak = float(np.max(np.abs(out))) if out.size else 0.0
+        if peak > 0.99:
+            out = out * (0.99 / peak)
+    return out
 
 
 def synthesize(message: dict) -> dict:
@@ -353,15 +439,19 @@ def synthesize(message: dict) -> dict:
     import soundfile as sf
 
     CANCEL.clear()
-    install_soundfile_audio()
+    prepare_runtime()
     text = message.get("text", "")
     ref_audio = message.get("ref_audio_path", "")
     ref_text = message.get("ref_text", "")
     output_path = message.get("output_path", "")
+    speed = float(message.get("speed", 1.0) or 1.0)
+    cfg_strength = float(message.get("cfg_strength", 2.0) or 2.0)
+    post_gain = float(message.get("post_gain", 1.0) or 1.0)
     if not text or not ref_audio or not output_path:
         raise RuntimeError("The speech request was missing text or a reference clip.")
     try:
-        audio = as_audio(run_inference(text, ref_audio, ref_text))
+        raw, speed_in_model = run_inference(text, ref_audio, ref_text, speed, cfg_strength)
+        audio = as_audio(raw)
     except Exception as exc:
         mps_failed = DEVICE == "mps" and REQUESTED == "auto"
         if not mps_failed:
@@ -370,8 +460,15 @@ def synthesize(message: dict) -> dict:
         log("warning: MPS inference failed, retrying on CPU")
         load_model(MODEL_DIR, "cpu")
         DEVICE = "cpu"
-        audio = as_audio(run_inference(text, ref_audio, ref_text))
+        raw, speed_in_model = run_inference(text, ref_audio, ref_text, speed, cfg_strength)
+        audio = as_audio(raw)
     audio = strip_reference_bleed(audio, ref_audio)
+    audio = apply_post_fx(
+        audio,
+        speed=speed,
+        post_gain=post_gain,
+        stretch_speed=not speed_in_model,
+    )
     if CANCEL.is_set():
         raise InterruptedError("Speech generation was cancelled.")
     sf.write(output_path, audio, samplerate=24000)
@@ -425,10 +522,26 @@ def main() -> None:
         except Exception as exc:
             log(traceback.format_exc())
             message = str(exc).strip() or "The voice engine could not finish this line."
-            if len(message) > 240:
+            lowered = message.lower()
+            if "torchcodec" in lowered:
+                message = (
+                    "The local voice engine could not read audio "
+                    "(TorchCodec is unavailable). Restart Kural Studio and try again."
+                )
+            elif "torchscript" in lowered or "can't get source" in lowered:
+                message = (
+                    "The packaged voice engine hit a TorchScript loading error. "
+                    "Update Kural Studio or switch to OpenAI/Gemini in Settings."
+                )
+            elif len(message) > 240:
                 message = "The voice engine could not finish this line."
             fail(request_id, "INFERENCE_FAILED", message)
 
 
 if __name__ == "__main__":
+    # Patch before the request loop so frozen imports never hit TorchCodec / JIT.
+    try:
+        prepare_runtime()
+    except Exception as exc:
+        log(f"warning: runtime prepare failed at startup: {exc}")
     main()

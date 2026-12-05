@@ -1,13 +1,14 @@
 import { useRef } from "react";
 import { Upload } from "lucide-react";
 import { isTauri, toAppError } from "../api/tauri";
+import { plainTextFromDoc, parseDoc } from "../harness/cues";
 import { estimateChunks, translate } from "../i18n";
 import { pickAndReadScriptFile } from "../lib/importScript";
 import { useAppStore } from "../store/useAppStore";
 import { ScriptLinearEditor } from "./ScriptLinearEditor";
 
 function estimateHarnessChunks(text: string): number {
-  const stripped = text.replace(/\[[a-zA-Z_]+\]/g, " ").replace(/\s+/g, " ").trim();
+  const stripped = plainTextFromDoc(parseDoc(text)).replace(/\s+/g, " ").trim();
   if (!stripped) return 0;
   return estimateChunks(stripped);
 }
@@ -27,8 +28,9 @@ export function TamilEditor() {
   const language = settings?.uiLanguage ?? "en";
   const t = (path: string, vars?: Record<string, string | number>) => translate(language, path, vars);
   const speaking = busy === "speech";
+  const plainDraft = plainTextFromDoc(parseDoc(draft));
   const chunks = estimateHarnessChunks(draft);
-  const characters = [...draft.replace(/\[[a-zA-Z_]+\]/g, "")].length;
+  const characters = [...plainDraft].length;
   const selectedVoice = voices.find((voice) => voice.id === selectedVoiceId);
   const scriptLabel = selectedVoice
     ? t(
@@ -45,8 +47,7 @@ export function TamilEditor() {
         }`,
       )
     : null;
-  const canGenerate =
-    Boolean(selectedVoiceId) && draft.replace(/\[[a-zA-Z_]+\]/g, "").trim().length > 0;
+  const canGenerate = Boolean(selectedVoiceId) && plainDraft.trim().length > 0;
 
   async function onUpload() {
     if (!isTauri() || uploading.current) return;

@@ -114,6 +114,59 @@ pub fn prepare_script(
 }
 
 pub fn parse_cues(text: &str) -> Vec<ScriptBeat> {
+    if text.contains("{|") {
+        parse_markup_cues(text)
+    } else {
+        parse_legacy_bracket_cues(text)
+    }
+}
+
+/// Span markup: `{|delivery:excited|}text{|/|}` and `{|silence:pause|}`.
+fn parse_markup_cues(text: &str) -> Vec<ScriptBeat> {
+    let mut beats = Vec::new();
+    let mut buf = String::new();
+    let mut delivery = Delivery::Normal;
+    let mut shape = LineShape::Plain;
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0usize;
+
+    while index < chars.len() {
+        if chars[index] == '{' && index + 1 < chars.len() && chars[index + 1] == '|' {
+            if let Some((body, next)) = read_markup(&chars, index) {
+                let body = body.trim().to_ascii_lowercase();
+                if body == "/" {
+                    flush_speech(&mut beats, &mut buf, delivery, shape);
+                    delivery = Delivery::Normal;
+                    shape = LineShape::Plain;
+                    index = next;
+                    continue;
+                }
+                if let Some(rest) = body.strip_prefix("silence:") {
+                    flush_speech(&mut beats, &mut buf, delivery, shape);
+                    if let Some(silence) = silence_for(rest.trim()) {
+                        beats.push(silence);
+                    }
+                    delivery = Delivery::Normal;
+                    shape = LineShape::Plain;
+                    index = next;
+                    continue;
+                }
+                flush_speech(&mut beats, &mut buf, delivery, shape);
+                let (next_delivery, next_shape) = parse_mark_body(&body);
+                delivery = next_delivery;
+                shape = next_shape;
+                index = next;
+                continue;
+            }
+        }
+        buf.push(chars[index]);
+        index += 1;
+    }
+    flush_speech(&mut beats, &mut buf, delivery, shape);
+    beats
+}
+
+fn parse_legacy_bracket_cues(text: &str) -> Vec<ScriptBeat> {
     let mut beats = Vec::new();
     let mut buf = String::new();
     let mut delivery = Delivery::Normal;
@@ -132,7 +185,6 @@ pub fn parse_cues(text: &str) -> Vec<ScriptBeat> {
                 } else if let Some(next_shape) = shape_for(&tag) {
                     shape = next_shape;
                 } else {
-                    // Unknown tag: keep literal text so the user sees it.
                     buf.push('[');
                     buf.push_str(&tag);
                     buf.push(']');
@@ -146,6 +198,42 @@ pub fn parse_cues(text: &str) -> Vec<ScriptBeat> {
     }
     flush_speech(&mut beats, &mut buf, delivery, shape);
     beats
+}
+
+fn read_markup(chars: &[char], start: usize) -> Option<(String, usize)> {
+    if start + 1 >= chars.len() || chars[start] != '{' || chars[start + 1] != '|' {
+        return None;
+    }
+    let mut end = start + 2;
+    while end + 1 < chars.len() {
+        if chars[end] == '|' && chars[end + 1] == '}' {
+            let body: String = chars[start + 2..end].iter().collect();
+            return Some((body, end + 2));
+        }
+        if chars[end] == '{' {
+            return None;
+        }
+        end += 1;
+    }
+    None
+}
+
+fn parse_mark_body(body: &str) -> (Delivery, LineShape) {
+    let mut delivery = Delivery::Normal;
+    let mut shape = LineShape::Plain;
+    for part in body.split(';') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix("delivery:") {
+            if let Some(parsed) = delivery_for(value.trim()) {
+                delivery = parsed;
+            }
+        } else if let Some(value) = part.strip_prefix("shape:") {
+            if let Some(parsed) = shape_for(value.trim()) {
+                shape = parsed;
+            }
+        }
+    }
+    (delivery, shape)
 }
 
 fn flush_speech(
@@ -305,6 +393,45 @@ mod tests {
     }
 
     #[test]
+    fn markup_spans_carry_delivery_and_silence() {
+        let beats = parse_cues(
+            "வணக்கம்{|silence:pause|}{|delivery:excited|}வாருங்கள்{|/|}",
+        );
+        assert_eq!(
+            beats,
+            vec![
+                ScriptBeat::Speak {
+                    text: "வணக்கம்".into(),
+                    delivery: Delivery::Normal,
+                    shape: LineShape::Plain,
+                },
+                ScriptBeat::Silence {
+                    millis: 400,
+                    label: "pause",
+                },
+                ScriptBeat::Speak {
+                    text: "வாருங்கள்".into(),
+                    delivery: Delivery::Excited,
+                    shape: LineShape::Plain,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn markup_combined_delivery_and_shape() {
+        let beats = parse_cues("{|delivery:calm;shape:question|}ready{|/|}");
+        assert_eq!(
+            beats,
+            vec![ScriptBeat::Speak {
+                text: "ready".into(),
+                delivery: Delivery::Calm,
+                shape: LineShape::Question,
+            }]
+        );
+    }
+
+    #[test]
     fn prepare_script_inserts_silence_items() {
         let prepared = prepare_script(
             "ஆம் [breath] இல்லை",
@@ -326,4 +453,42 @@ mod tests {
             "நீங்கள் வருவீர்களா?"
         );
     }
+    #[test]
+    fn harness_score_reaches_model_instructions() {
+        use crate::expression::{adapt_gemini, adapt_openai};
+        use crate::db::ScriptLanguage;
+
+        let draft = "Hello {|silence:pause|}{|delivery:excited;shape:question|}are you ready{|/|}";
+        let prepared = prepare_script(draft, ScriptLanguage::Ta, false, false);
+        assert!(prepared.speak_count >= 2, "expected split speak chunks");
+
+        let mut saw_excited = false;
+        for item in &prepared.items {
+            match item {
+                RenderItem::Silence { millis } => {
+                    assert!(*millis == 400 || *millis == 250);
+                }
+                RenderItem::Speak { text, score } => {
+                    if text.contains("ready") || score.delivery == "excited" {
+                        saw_excited = true;
+                        assert_eq!(score.delivery, "excited");
+                        assert_eq!(score.shape, "question");
+                        let openai = adapt_openai(score);
+                        let gemini = adapt_gemini(score);
+                        assert!(openai.contains("DELIVERY [excited]"), "{openai}");
+                        assert!(openai.contains("SHAPE [question]"), "{openai}");
+                        assert!(openai.contains("PROSODY CONSTRAINTS"), "{openai}");
+                        assert!(gemini.contains("Speak the following text exactly:"), "{gemini}");
+                        assert!(gemini.contains(text), "{gemini}");
+                        assert!(!score.text.is_empty());
+                        // Model must not receive markup braces
+                        assert!(!score.text.contains("{|"));
+                        assert!(!openai.contains("{|delivery"));
+                    }
+                }
+            }
+        }
+        assert!(saw_excited, "excited marked span did not compile into a score");
+    }
+
 }

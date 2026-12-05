@@ -23,7 +23,10 @@ def target_triple() -> str:
 def main() -> None:
     root = Path(__file__).resolve().parent
     project = root.parent
-    venv_python = root / ".venv" / "bin" / "python"
+    if platform.system() == "Windows":
+        venv_python = root / ".venv" / "Scripts" / "python.exe"
+    else:
+        venv_python = root / ".venv" / "bin" / "python"
     python = str(venv_python if venv_python.is_file() else Path(sys.executable))
     output = project / "src-tauri" / "binaries"
     output.mkdir(parents=True, exist_ok=True)

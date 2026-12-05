@@ -130,6 +130,24 @@ export function createVoiceProfile(
   return invoke("create_voice_profile", { name, sourceAudioPath, refText, scriptLanguage });
 }
 
+export function upsertVoiceStyleRef(
+  voiceId: string,
+  delivery: string,
+  sourceAudioPath: string,
+  refText: string,
+): Promise<VoiceProfile> {
+  return invoke("upsert_voice_style_ref", {
+    voiceId,
+    delivery,
+    sourceAudioPath,
+    refText,
+  });
+}
+
+export function clearVoiceStyleRef(voiceId: string, delivery: string): Promise<VoiceProfile> {
+  return invoke("clear_voice_style_ref", { voiceId, delivery });
+}
+
 export function deleteVoiceProfile(id: string): Promise<void> {
   return invoke("delete_voice_profile", { id });
 }

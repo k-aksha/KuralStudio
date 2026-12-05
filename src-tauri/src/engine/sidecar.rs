@@ -10,7 +10,7 @@ use tauri_plugin_shell::ShellExt;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::{call_engine, worker_python, worker_script, ActorMsg, TtsEngine};
+use super::{call_engine, worker_python, worker_script, ActorMsg, SynthOptions, TtsEngine};
 use crate::error::AppError;
 
 struct LiveProcess {
@@ -79,6 +79,7 @@ impl TtsEngine for SidecarEngine {
         ref_audio_path: &Path,
         ref_text: &str,
         output_wav_path: &Path,
+        options: SynthOptions,
     ) -> Result<f64, AppError> {
         let id = Uuid::new_v4().to_string();
         let response = call_engine(
@@ -90,6 +91,9 @@ impl TtsEngine for SidecarEngine {
                 "ref_audio_path": ref_audio_path,
                 "ref_text": ref_text,
                 "output_path": output_wav_path,
+                "speed": options.speed,
+                "cfg_strength": options.cfg_strength,
+                "post_gain": options.post_gain,
             }),
         )
         .await?;
@@ -278,6 +282,9 @@ fn spawn_worker(app: &AppHandle) -> Result<LiveProcess, AppError> {
         }
     };
     let (events, child) = command
+        // Windows Python reads pipes as cp1252 by default; Indic text needs UTF-8.
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
         .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         .env("HF_HUB_OFFLINE", "1")
         .env("TRANSFORMERS_OFFLINE", "1")

@@ -14,14 +14,16 @@ export function translate(
   path: string,
   vars?: Record<string, string | number>,
 ): string {
-  const catalog = catalogs[language] as Record<string, unknown>;
-  const value = path.split(".").reduce<unknown>((node, key) => {
-    if (node && typeof node === "object") {
-      return (node as Record<string, unknown>)[key];
-    }
-    return undefined;
-  }, catalog);
-  let text = typeof value === "string" ? value : path;
+  const lookup = (catalog: Record<string, unknown>) =>
+    path.split(".").reduce<unknown>((node, key) => {
+      if (node && typeof node === "object") {
+        return (node as Record<string, unknown>)[key];
+      }
+      return undefined;
+    }, catalog);
+  const primary = lookup(catalogs[language] as Record<string, unknown>);
+  const fallback = language === "en" ? undefined : lookup(en as Record<string, unknown>);
+  let text = typeof primary === "string" ? primary : typeof fallback === "string" ? fallback : path;
   if (vars) {
     for (const [key, replacement] of Object.entries(vars)) {
       text = text.replace(`{${key}}`, String(replacement));

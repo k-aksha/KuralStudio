@@ -60,10 +60,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => setNotice(null)}
-          className={`absolute inset-x-0 top-0 z-50 px-8 py-3 text-left text-sm ${
+          className={`relative z-[80] shrink-0 border-b px-5 py-3 text-left text-sm leading-relaxed ${
             noticeKind === "ok"
-              ? "bg-success/15 text-success"
-              : "bg-danger/15 text-[#ffb4b4]"
+              ? "border-success/20 bg-success/15 text-success"
+              : "border-danger/25 bg-danger/15 text-[#ffb4b4]"
           }`}
         >
           {notice}

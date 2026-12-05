@@ -62,7 +62,15 @@
     "optimal": "{seconds}s — Optimal length",
     "short": "{seconds}s — Shorter than ideal",
     "long": "{seconds}s — Longer than ideal",
-    "invalid": "This clip cannot be used"
+    "invalid": "This clip cannot be used",
+    "styleTakes": "Style takes",
+    "styleTakesHelp": "Record the same speaker in each delivery. Local expression uses these clips as reference.",
+    "styleAttach": "Attach clip",
+    "styleClear": "Clear",
+    "styleMissing": "Not set",
+    "styleReady": "{seconds}s",
+    "styleRefText": "Words in this take",
+    "styleSave": "Save take"
   },
   "editor": {
     "placeholder": "Write the line to speak…",
@@ -97,11 +105,15 @@
   "cues": {
     "title": "Performance cues",
     "panelTitle": "Voice cues",
-    "dragHint": "Drag a chip into the script, or click to insert at the focused gap.",
+    "dragHint": "Select text, then click a delivery or line cue to mark it.",
+    "markHint": "Select text, then click a cue. Pauses drop in at the caret.",
+    "selectHint": "Select text in the script, then click this cue to mark it.",
+    "silenceHint": "Click to insert this pause at the caret.",
+    "selectFirst": "Select a phrase in the script first, then click a delivery or inflection cue.",
     "insertHere": "Insert",
     "silence": "Pause",
     "delivery": "Delivery",
-    "shape": "Line",
+    "shape": "Inflection",
     "beat": "Beat",
     "pause": "Short pause",
     "breath": "Breath",
@@ -117,7 +129,9 @@
     "question": "Question",
     "stress": "Stress",
     "aside": "Aside",
-    "hint": "Pauses insert real silence. Delivery and line cues shape the wording; true tone still follows your voice sample."
+    "hint": "Marked phrases carry tone to the model. Pauses are real silence. ⌘\\ clears marks on the selection.",
+    "legend": "Mark colors",
+    "legendHelp": "Each delivery paints the selection in its own color."
   },
   "engine": {
     "setupTitle": "Voice engine on this Mac",
@@ -173,7 +187,8 @@
     "expressionSupport": "Expression harness",
     "expression": {
       "full": "Full score → model instructions (delivery, shape, prosody).",
-      "local_reshape": "Silence stitch + text reshape only. Local IndicF5 has no style API.",
+      "local_conditioned": "Local IndicF5: style takes + speed/gain knobs + text reshape + silence stitch.",
+      "local_reshape": "Local IndicF5: style takes + speed/gain knobs + text reshape + silence stitch.",
       "best_effort": "Best-effort instructions field. Silence always applies; style depends on the Ollama model."
     },
     "skillsProsody": "Prosody targets",

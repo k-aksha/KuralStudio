@@ -84,8 +84,8 @@ impl PerformanceScore {
 pub enum ExpressionSupport {
     /// Full performance score → model instructions / prompt.
     Full,
-    /// Silence stitch + text reshape only; model style ignored.
-    LocalReshape,
+    /// Local IndicF5: style ref + speed/cfg/gain + text reshape.
+    LocalConditioned,
     /// Best-effort OpenAI-compatible instructions field.
     BestEffort,
 }
@@ -94,7 +94,7 @@ impl ExpressionSupport {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Full => "full",
-            Self::LocalReshape => "local_reshape",
+            Self::LocalConditioned => "local_conditioned",
             Self::BestEffort => "best_effort",
         }
     }
@@ -103,8 +103,28 @@ impl ExpressionSupport {
         match provider {
             TtsProvider::Openai | TtsProvider::Gemini => Self::Full,
             TtsProvider::Ollama => Self::BestEffort,
-            TtsProvider::Local => Self::LocalReshape,
+            TtsProvider::Local => Self::LocalConditioned,
         }
+    }
+}
+
+/// Runtime plan for local IndicF5 (no instruction API).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalRuntimePlan {
+    pub text: String,
+    pub style_key: String,
+    pub speed: f64,
+    pub cfg_strength: f64,
+    pub post_gain: f64,
+}
+
+impl LocalRuntimePlan {
+    #[allow(dead_code)]
+    pub fn is_default_knobs(&self) -> bool {
+        (self.speed - 1.0).abs() < 0.001
+            && (self.cfg_strength - 2.0).abs() < 0.001
+            && (self.post_gain - 1.0).abs() < 0.001
     }
 }
 
@@ -262,6 +282,110 @@ pub fn compile_score(text: &str, delivery: Delivery, shape: LineShape) -> Perfor
     }
 }
 
+fn skill_local_f64(id: &str, key: &str) -> Option<f64> {
+    skill(id)?
+        .pointer(&format!("/local/{key}"))
+        .and_then(Value::as_f64)
+}
+
+fn skill_local_style_key(id: &str) -> Option<String> {
+    skill(id)?
+        .pointer("/local/preferredStyleKey")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn clamp(value: f64, min: f64, max: f64) -> f64 {
+    value.max(min).min(max)
+}
+
+fn knobs_from_constraints(c: &ProsodyConstraints) -> (f64, f64, f64) {
+    let mut speed: f64 = 1.0;
+    let mut cfg: f64 = 2.0;
+    let mut gain: f64 = 1.0;
+
+    match c.pace.as_str() {
+        "fast" => speed = 1.1,
+        "slow" => speed = 0.9,
+        _ => {}
+    }
+    match c.energy.as_str() {
+        "high" => {
+            cfg = 2.4;
+            gain = 1.05;
+        }
+        "urgent" => {
+            speed = speed.max(1.12);
+            cfg = 2.6;
+            gain = 1.08;
+        }
+        "low" => {
+            cfg = 1.8;
+            gain = 0.92;
+        }
+        _ => {}
+    }
+    match c.volume.as_str() {
+        "firm" => gain = gain.max(1.06),
+        "soft" => gain = gain.min(0.9),
+        "intimate" => gain = gain.min(0.82),
+        _ => {}
+    }
+    match c.pitch.as_str() {
+        "bright" => cfg += 0.15,
+        "low" => cfg += 0.1,
+        "narrow" => cfg -= 0.1,
+        _ => {}
+    }
+
+    (
+        clamp(speed, 0.75, 1.35),
+        clamp(cfg, 1.2, 4.0),
+        clamp(gain, 0.6, 1.25),
+    )
+}
+
+/// Local IndicF5 adapter: style key + inference/post knobs from the score.
+pub fn adapt_local(score: &PerformanceScore) -> LocalRuntimePlan {
+    let style_key = skill_local_style_key(&score.delivery)
+        .unwrap_or_else(|| score.delivery.clone());
+
+    let (fallback_speed, fallback_cfg, fallback_gain) =
+        knobs_from_constraints(&score.constraints);
+
+    let speed = skill_local_f64(&score.delivery, "speed").unwrap_or(fallback_speed);
+    let cfg_strength =
+        skill_local_f64(&score.delivery, "cfgStrength").unwrap_or(fallback_cfg);
+    let post_gain =
+        skill_local_f64(&score.delivery, "postGain").unwrap_or(fallback_gain);
+
+    LocalRuntimePlan {
+        text: score.text.clone(),
+        style_key,
+        speed: clamp(speed, 0.75, 1.35),
+        cfg_strength: clamp(cfg_strength, 1.2, 4.0),
+        post_gain: clamp(post_gain, 0.6, 1.25),
+    }
+}
+
+/// Resolve same-speaker style ref for a plan; fall back to the profile default.
+pub fn resolve_style_ref<'a>(
+    plan: &LocalRuntimePlan,
+    default_audio: &'a str,
+    default_ref_text: &'a str,
+    style_refs: &'a std::collections::BTreeMap<String, crate::db::StyleRef>,
+) -> (&'a str, &'a str) {
+    if plan.style_key == "normal" {
+        return (default_audio, default_ref_text);
+    }
+    if let Some(style) = style_refs.get(&plan.style_key) {
+        if !style.audio_path.is_empty() {
+            return (&style.audio_path, &style.ref_text);
+        }
+    }
+    (default_audio, default_ref_text)
+}
+
 /// OpenAI / instruction-field adapter.
 pub fn adapt_openai(score: &PerformanceScore) -> String {
     score.instructions()
@@ -329,11 +453,56 @@ mod tests {
         );
         assert_eq!(
             ExpressionSupport::for_provider(TtsProvider::Local).as_str(),
-            "local_reshape"
+            "local_conditioned"
         );
         assert_eq!(
             ExpressionSupport::for_provider(TtsProvider::Ollama).as_str(),
             "best_effort"
         );
+    }
+
+    #[test]
+    fn adapt_local_maps_excited_knobs() {
+        let score = compile_score("வணக்கம்", Delivery::Excited, LineShape::Plain);
+        let plan = adapt_local(&score);
+        assert_eq!(plan.style_key, "excited");
+        assert!(plan.speed > 1.0, "speed={}", plan.speed);
+        assert!(plan.cfg_strength > 2.0, "cfg={}", plan.cfg_strength);
+        assert!(plan.post_gain >= 1.0, "gain={}", plan.post_gain);
+    }
+
+    #[test]
+    fn adapt_local_calm_slows_and_softens() {
+        let score = compile_score("வணக்கம்", Delivery::Calm, LineShape::Plain);
+        let plan = adapt_local(&score);
+        assert_eq!(plan.style_key, "calm");
+        assert!(plan.speed < 1.0, "speed={}", plan.speed);
+        assert!(plan.post_gain < 1.0, "gain={}", plan.post_gain);
+    }
+
+    #[test]
+    fn resolve_style_ref_falls_back_and_picks() {
+        use crate::db::StyleRef;
+        use std::collections::BTreeMap;
+
+        let score = compile_score("hi", Delivery::Excited, LineShape::Plain);
+        let plan = adapt_local(&score);
+        let empty = BTreeMap::new();
+        let (path, text) = resolve_style_ref(&plan, "/default.wav", "default", &empty);
+        assert_eq!(path, "/default.wav");
+        assert_eq!(text, "default");
+
+        let mut refs = BTreeMap::new();
+        refs.insert(
+            "excited".into(),
+            StyleRef {
+                audio_path: "/excited.wav".into(),
+                ref_text: "excited take".into(),
+                duration_sec: 6.0,
+            },
+        );
+        let (path, text) = resolve_style_ref(&plan, "/default.wav", "default", &refs);
+        assert_eq!(path, "/excited.wav");
+        assert_eq!(text, "excited take");
     }
 }

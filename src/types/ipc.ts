@@ -20,6 +20,12 @@ export interface DownloadProgressEvent {
   speedBytesPerSec: number;
 }
 
+export interface StyleRef {
+  audioPath: string;
+  refText: string;
+  durationSec: number;
+}
+
 export interface VoiceProfile {
   id: string;
   name: string;
@@ -28,6 +34,7 @@ export interface VoiceProfile {
   durationSec: number;
   createdAt: string;
   scriptLanguage: "ta" | "hi" | "kn" | "ml" | "te";
+  styleRefs: Record<string, StyleRef>;
 }
 
 export interface AudioValidationResult {
