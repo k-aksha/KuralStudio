@@ -1,7 +1,7 @@
 # Putting the website live
 
 The site's source lives in its own public repo,
-https://github.com/k-aksha/kuralstudio.uxindian.com, checked out at `website/`
+https://github.com/k-aksha/kuralstudio.uxindian.com, checked out beside this one at `../kuralstudio.uxindian.com/`
 in this project (the app repo ignores that folder). The site is plain HTML, CSS and JavaScript: no build step and no
 server. Every animation runs in the visitor's browser. It goes on
 **Cloudflare Pages (free)** at **kuralstudio.uxindian.com**. The uxindian.com
@@ -9,7 +9,7 @@ domain stays at GoDaddy; you only add one DNS record there.
 
 ## 0. Before you deploy
 
-Edit `website/config.js` (the only file you need to touch):
+Edit `config.js` in the website repo (the only file you need to touch):
 
 | Setting | Set it to |
 | --- | --- |
@@ -18,7 +18,7 @@ Edit `website/config.js` (the only file you need to touch):
 | `macAsset` / `windowsAsset` | Leave as-is; release files must use these exact names |
 | `version` | The version you are releasing |
 
-Preview locally: `python3 -m http.server 4321 --directory website`, then open
+Preview locally: `python3 -m http.server 4321 --directory ../kuralstudio.uxindian.com`, then open
 http://localhost:4321.
 
 ## 1. Create the Pages project (about 5 minutes)
@@ -29,7 +29,7 @@ http://localhost:4321.
      **k-aksha/kuralstudio.uxindian.com**, set **Framework preset: None**,
      **Build command: empty** and **Build output directory: `/`**. Every push to
      `main` then updates the site.
-   - **Upload assets**. Drag the `website` folder in. Repeat the upload to update.
+   - **Upload assets**. Drag the `kuralstudio.uxindian.com` folder in. Repeat the upload to update.
 3. Name the project `kuralstudio`. Cloudflare gives it
    `https://kuralstudio.pages.dev`. Open it and check the page.
 
@@ -69,7 +69,7 @@ version, as long as each release attaches:
 
 Until the first release exists, those links return a GitHub 404.
 
-## Files in `website/`
+## Files in the website repo
 
 | File | Purpose |
 | --- | --- |
@@ -99,7 +99,7 @@ Compress it for the website (about 4.6 MB):
 ```bash
 ffmpeg -i marketing/out/kuralstudio-product-tour-1080p.mp4 -c:v libx264 -preset slow -crf 25 \
   -tune animation -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart \
-  website/assets/kuralstudio-film.mp4
+  ../kuralstudio.uxindian.com/assets/kuralstudio-film.mp4
 ```
 
 Requires FFmpeg and Chrome; Node 24 is fetched on the fly by `npx`. The older 30 s
