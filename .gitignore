@@ -18,3 +18,10 @@ release/*.dmg
 .env.*
 src-tauri/binaries/uv/*
 !src-tauri/binaries/uv/.gitkeep
+marketing/out/
+marketing/**/snapshots/
+marketing/**/.hyperframes/
+
+# The website lives in its own repo (k-aksha/kuralstudio.uxindian.com).
+website/
+.claude/
