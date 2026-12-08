@@ -47,7 +47,8 @@
       "binaries/uv/": "uv/"
     },
     "macOS": {
-      "entitlements": "./Entitlements.plist"
+      "entitlements": "./Entitlements.plist",
+      "signingIdentity": "-"
     }
   }
 }
