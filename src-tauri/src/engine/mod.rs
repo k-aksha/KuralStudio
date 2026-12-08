@@ -316,19 +316,21 @@ fn venv_python(venv: &Path) -> PathBuf {
 }
 
 pub fn worker_script(app: &AppHandle) -> PathBuf {
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/tts_worker.py");
     // Dev builds copy resources into target/debug and would keep a stale worker.
     // Prefer the live sidecar script whenever we are running a debug binary.
-    if cfg!(debug_assertions) && source.is_file() {
-        return source;
-    }
-    if let Ok(resource) = app.path().resource_dir() {
-        let bundled = resource.join("tts_worker.py");
-        if bundled.is_file() {
-            return bundled;
+    // (Compiled out of release builds, so they carry no build-machine paths.)
+    #[cfg(debug_assertions)]
+    {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/tts_worker.py");
+        if source.is_file() {
+            return source;
         }
     }
-    source
+    // The bundled worker; if it is missing, the engine reports that path when it fails to start.
+    app.path()
+        .resource_dir()
+        .map(|resource| resource.join("tts_worker.py"))
+        .unwrap_or_else(|_| PathBuf::from("tts_worker.py"))
 }
 
 pub async fn call_engine(

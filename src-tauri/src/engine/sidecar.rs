@@ -407,6 +407,8 @@ fn bundled_engine(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(resources) = app.path().resource_dir() {
         bundles.push(resources.join("tts-engine").join(exe_name));
     }
+    // Developer builds only, so release binaries carry no build-machine paths.
+    #[cfg(debug_assertions)]
     bundles.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("binaries")

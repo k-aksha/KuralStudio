@@ -1,0 +1,73 @@
+# Builds the installers and attaches them to a GitHub release, under the exact
+# names the website's download buttons expect (see config.js in the website repo).
+# Run it from the Actions tab: choose the release tag and which platforms to build.
+name: Build installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the installers to (e.g. v0.1.0)
+        required: true
+      platforms:
+        description: Which installers to build
+        type: choice
+        options: [both, windows, mac]
+        default: both
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    if: inputs.platforms != 'mac'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: python sidecar/fetch_uv.py --target x86_64-pc-windows-msvc
+      - run: npm run build:app -- --bundles nsis
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          exe=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -1)
+          cp "$exe" KuralStudio-windows-x64-setup.exe
+          gh release upload "${{ inputs.tag }}" KuralStudio-windows-x64-setup.exe --clobber
+
+  mac:
+    if: inputs.platforms != 'windows'
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: python3 sidecar/fetch_uv.py --target aarch64-apple-darwin
+      - run: npm run build:app -- --bundles dmg
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dmg=$(ls src-tauri/target/release/bundle/dmg/*.dmg | head -1)
+          cp "$dmg" KuralStudio-mac-arm64.dmg
+          gh release upload "${{ inputs.tag }}" KuralStudio-mac-arm64.dmg --clobber

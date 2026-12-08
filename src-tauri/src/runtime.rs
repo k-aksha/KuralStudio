@@ -141,6 +141,8 @@ fn find_uv<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     if let Ok(resources) = app.path().resource_dir() {
         candidates.push(resources.join("uv").join(exe));
     }
+    // Developer builds only, so release binaries carry no build-machine paths.
+    #[cfg(debug_assertions)]
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries").join("uv").join(exe));
     if let Ok(path) = std::env::var("KURAL_UV") {
         candidates.push(PathBuf::from(path));
