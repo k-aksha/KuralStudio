@@ -18,10 +18,5 @@ release/*.dmg
 .env.*
 src-tauri/binaries/uv/*
 !src-tauri/binaries/uv/.gitkeep
-marketing/out/
-marketing/**/snapshots/
-marketing/**/.hyperframes/
 
 .claude/
-marketing/**/sound/*-raw.wav
-marketing/samples/raw/
