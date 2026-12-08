@@ -159,7 +159,7 @@ fn expand_numbers(text: &str) -> String {
                 index += 1;
             }
             if digits.len() <= 6 {
-                if let Ok(value) = digits.parse::<u32>() {
+                if let Ok(value) = digits.parse::<u64>() {
                     out.push_str(&number_to_tamil(value));
                     continue;
                 }
@@ -187,15 +187,22 @@ fn ascii_digit(ch: char) -> char {
     }
 }
 
-pub fn number_to_tamil(value: u32) -> String {
-    if value > 999_999 {
-        return value.to_string();
-    }
+pub fn number_to_tamil(value: u64) -> String {
     if value == 0 {
         return "பூஜ்யம்".to_string();
     }
-    let mut rest = value;
     let mut parts = Vec::new();
+    if value >= 10_000_000 {
+        let crores = value / 10_000_000;
+        let head = if crores == 1 {
+            "ஒரு".to_string()
+        } else {
+            number_to_tamil(crores)
+        };
+        let more = value % 10_000_000 > 0;
+        parts.push(format!("{head} {}", if more { "கோடியே" } else { "கோடி" }));
+    }
+    let mut rest = (value % 10_000_000) as u32;
     if rest >= 100_000 {
         let lakhs = rest / 100_000;
         rest %= 100_000;
