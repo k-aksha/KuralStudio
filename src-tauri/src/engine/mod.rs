@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -285,7 +285,11 @@ pub enum ActorMsg {
         reply: CallReply,
     },
     Cancel,
-    Shutdown,
+    /// Stop the worker process now, which hands all of its memory back to the
+    /// system. The next call starts a fresh one.
+    Stop { done: oneshot::Sender<()> },
+    /// Stop the worker and end the actor for good (the app is quitting).
+    Shutdown { done: oneshot::Sender<()> },
 }
 
 pub fn worker_python(script: &Path) -> PathBuf {
@@ -315,7 +319,7 @@ fn venv_python(venv: &Path) -> PathBuf {
     }
 }
 
-pub fn worker_script(app: &AppHandle) -> PathBuf {
+pub fn worker_script<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
     // Dev builds copy resources into target/debug and would keep a stale worker.
     // Prefer the live sidecar script whenever we are running a debug binary.
     // (Compiled out of release builds, so they carry no build-machine paths.)

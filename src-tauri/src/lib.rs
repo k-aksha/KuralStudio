@@ -90,8 +90,14 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(state) = app.try_state::<state::AppState>() {
                     let engine = std::sync::Arc::clone(&state.engine);
-                    tauri::async_runtime::spawn(async move {
-                        let _ = engine.shutdown().await;
+                    // Wait for the engine process to be killed. Spawning this and
+                    // returning let the app finish first and left the engine behind.
+                    tauri::async_runtime::block_on(async move {
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            engine.shutdown(),
+                        )
+                        .await;
                     });
                 }
             }

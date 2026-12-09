@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use super::{call_engine, worker_python, worker_script, ActorMsg, SynthOptions, TtsEngine};
@@ -17,6 +17,15 @@ use crate::error::AppError;
 struct LiveProcess {
     child: CommandChild,
     events: tauri::async_runtime::Receiver<CommandEvent>,
+}
+
+impl LiveProcess {
+    /// Kill the worker. Dropping a CommandChild only closes its pipes, which
+    /// leaves the process running until it notices, so always do this when a
+    /// worker is let go.
+    fn stop(self) {
+        let _ = self.child.kill();
+    }
 }
 
 pub struct SidecarEngine {
@@ -29,7 +38,7 @@ pub struct SidecarEngine {
 }
 
 impl SidecarEngine {
-    pub fn start(app: AppHandle) -> Self {
+    pub fn start<R: Runtime>(app: AppHandle<R>) -> Self {
         let (tx, rx) = mpsc::channel(16);
         let loaded = Arc::new(AtomicBool::new(false));
         let device_used = Arc::new(Mutex::new(String::from("cpu")));
@@ -151,23 +160,24 @@ impl TtsEngine for SidecarEngine {
             .to_string())
     }
 
+    /// Stops the whole worker rather than only dropping its models: the Python
+    /// runtime and the GPU context alone hold over 600 MB. The next call starts
+    /// a fresh worker.
     async fn unload(&self) -> Result<(), AppError> {
-        let response = call_engine(
-            &self.tx,
-            json!({
-                "id": Uuid::new_v4().to_string(),
-                "cmd": "unload",
-            }),
-        )
-        .await?;
-        ensure_ok(&response)?;
+        let (done, finished) = oneshot::channel();
+        if self.tx.send(ActorMsg::Stop { done }).await.is_ok() {
+            let _ = finished.await;
+        }
         self.loaded.store(false, Ordering::SeqCst);
         Ok(())
     }
 
+    /// Stops the worker for good. Returns once the process has been killed.
     async fn shutdown(&self) -> Result<(), AppError> {
-        let _ = self.unload().await;
-        let _ = self.tx.send(ActorMsg::Shutdown).await;
+        let (done, finished) = oneshot::channel();
+        if self.tx.send(ActorMsg::Shutdown { done }).await.is_ok() {
+            let _ = finished.await;
+        }
         self.loaded.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -186,8 +196,8 @@ impl TtsEngine for SidecarEngine {
     }
 }
 
-async fn run_actor(
-    app: AppHandle,
+async fn run_actor<R: Runtime>(
+    app: AppHandle<R>,
     mut rx: mpsc::Receiver<ActorMsg>,
     loaded: Arc<AtomicBool>,
     device_used: Arc<Mutex<String>>,
@@ -217,7 +227,9 @@ async fn run_actor(
                 }
                 let result = drive_call(live.as_mut().unwrap(), &mut rx, &mut queued, body).await;
                 if result.is_err() {
-                    live = None;
+                    if let Some(process) = live.take() {
+                        process.stop();
+                    }
                     loaded.store(false, Ordering::SeqCst);
                 } else if let Ok(value) = &result {
                     if let Some(device) = value.get("device_used").and_then(|item| item.as_str()) {
@@ -236,13 +248,19 @@ async fn run_actor(
                     );
                 }
             }
-            ActorMsg::Shutdown => {
-                if let Some(process) = live.as_mut() {
-                    let _ = write_line(
-                        process,
-                        &json!({"id": "shutdown", "cmd": "unload"}),
-                    );
+            ActorMsg::Stop { done } => {
+                if let Some(process) = live.take() {
+                    process.stop();
                 }
+                loaded.store(false, Ordering::SeqCst);
+                let _ = done.send(());
+            }
+            ActorMsg::Shutdown { done } => {
+                if let Some(process) = live.take() {
+                    process.stop();
+                }
+                loaded.store(false, Ordering::SeqCst);
+                let _ = done.send(());
                 break;
             }
         }
@@ -300,10 +318,15 @@ async fn drive_call(
                     Some(ActorMsg::Cancel) => {
                         let _ = write_line(live, &json!({"id": "cancel", "cmd": "cancel"}));
                     }
-                    Some(call @ ActorMsg::Call { .. }) => {
-                        queued.push_back(call);
+                    Some(waiting @ (ActorMsg::Call { .. } | ActorMsg::Stop { .. })) => {
+                        queued.push_back(waiting);
                     }
-                    Some(ActorMsg::Shutdown) | None => {
+                    Some(quit @ ActorMsg::Shutdown { .. }) => {
+                        // Hand it back to the actor so it stops the worker and ends.
+                        queued.push_front(quit);
+                        return Err(AppError::EngineCrashed("The voice engine stopped.".into()));
+                    }
+                    None => {
                         return Err(AppError::EngineCrashed("The voice engine stopped.".into()));
                     }
                 }
@@ -321,7 +344,7 @@ fn write_line(live: &mut LiveProcess, body: &Value) -> Result<(), AppError> {
         .map_err(|_| AppError::EngineCrashed("Could not talk to the voice engine.".into()))
 }
 
-fn spawn_worker(app: &AppHandle) -> Result<LiveProcess, AppError> {
+fn spawn_worker<R: Runtime>(app: &AppHandle<R>) -> Result<LiveProcess, AppError> {
     let command = match pick_engine(app) {
         EngineLaunch::Bundle(exe) => app.shell().command(exe.to_string_lossy().to_string()),
         EngineLaunch::Script { python, script } => app
@@ -367,7 +390,7 @@ enum EngineLaunch {
 /// 3. The runtime installed on first launch, running the bundled worker script.
 /// 4. Otherwise the script with the system Python, which will fail to load
 ///    and send the user back to setup.
-fn pick_engine(app: &AppHandle) -> EngineLaunch {
+fn pick_engine<R: Runtime>(app: &AppHandle<R>) -> EngineLaunch {
     let script = worker_script(app);
     if let Some(python) = dev_python(&script) {
         return EngineLaunch::Script { python, script };
@@ -398,7 +421,7 @@ fn dev_python(script: &Path) -> Option<PathBuf> {
     (python.is_absolute() && python.is_file()).then_some(python)
 }
 
-fn bundled_engine(app: &AppHandle) -> Option<PathBuf> {
+fn bundled_engine<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     if std::env::var("KURAL_ENGINE").unwrap_or_default() == "runtime" {
         return None;
     }
@@ -419,7 +442,7 @@ fn bundled_engine(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// True when this build already has an engine and needs no first-run install.
-pub fn has_builtin_engine(app: &AppHandle) -> bool {
+pub fn has_builtin_engine<R: Runtime>(app: &AppHandle<R>) -> bool {
     dev_python(&worker_script(app)).is_some() || bundled_engine(app).is_some()
 }
 
@@ -440,4 +463,73 @@ fn ensure_ok(response: &Value) -> Result<(), AppError> {
         return Err(AppError::GenerationCancelled);
     }
     Err(AppError::EngineCrashed(message))
+}
+
+/// Starts the real worker (the dev venv, debug builds only) and checks that
+/// nothing is left running after an unload or a shutdown.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    fn running_workers() -> usize {
+        let output = Command::new("pgrep")
+            .args(["-f", "sidecar/tts_worker.py"])
+            .output()
+            .expect("pgrep");
+        String::from_utf8_lossy(&output.stdout).lines().count()
+    }
+
+    async fn wait_until(target: usize, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        while Instant::now() < deadline {
+            if running_workers() == target {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        running_workers() == target
+    }
+
+    #[test]
+    fn unload_and_shutdown_leave_no_worker_running() {
+        let venv = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sidecar/.venv");
+        if !venv.is_dir() {
+            eprintln!("skipped: no sidecar/.venv");
+            return;
+        }
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_shell::init())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let engine = SidecarEngine::start(app.handle().clone());
+        let missing = Path::new("/nonexistent-model-dir");
+        tauri::async_runtime::block_on(async {
+            let baseline = running_workers();
+
+            // Any call starts the worker; this one fails because there is no model.
+            assert!(engine.ensure_loaded(missing, "cpu").await.is_err());
+            assert_eq!(running_workers(), baseline + 1, "a worker should be running");
+
+            engine.unload().await.unwrap();
+            assert!(
+                wait_until(baseline, Duration::from_secs(5)).await,
+                "unload must stop the worker process"
+            );
+
+            // The engine stays usable: the next call starts a fresh worker.
+            assert!(engine.ensure_loaded(missing, "cpu").await.is_err());
+            assert_eq!(running_workers(), baseline + 1, "a new worker should start");
+
+            engine.shutdown().await.unwrap();
+            assert!(
+                wait_until(baseline, Duration::from_secs(5)).await,
+                "shutdown must stop the worker process"
+            );
+            let after = engine.ensure_loaded(missing, "cpu").await.unwrap_err();
+            assert!(after.to_string().contains("not running"), "{after}");
+            assert_eq!(running_workers(), baseline, "no worker after shutdown");
+        });
+    }
 }

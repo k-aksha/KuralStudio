@@ -66,15 +66,17 @@ def log(message: str) -> None:
 
 
 def read_stdin() -> None:
-    # Always signal end-of-input so main() exits instead of waiting forever
-    # if the reader thread dies (e.g. a decode error).
+    # The app owns our stdin. When it closes (the app quit, was force-quit or
+    # crashed) nobody is waiting for an answer, so leave at once instead of
+    # finishing a load or a line for no one. os._exit also ends a long
+    # inference that the main thread is blocked in.
     try:
         for line in sys.stdin:
             INBOX.put(line)
     except Exception as exc:
         log(f"stdin reader stopped: {exc}")
     finally:
-        INBOX.put(None)
+        os._exit(0)
 
 
 def reply(payload: dict) -> None:
@@ -261,39 +263,42 @@ def prepare_runtime() -> None:
 
 
 def load_local_weights(model, model_dir: str) -> None:
+    """Copy model.safetensors into the model one tensor at a time. Reading the
+    whole file first, then copying, kept a second 1.4 GB copy alive."""
     path = os.path.join(model_dir, "model.safetensors")
     if not os.path.isfile(path) or not hasattr(model, "ema_model"):
         return
-    from safetensors.torch import load_file
+    import torch
+    from safetensors import safe_open
 
-    state = load_file(path, device="cpu")
-    groups = {"ema_model": {}, "vocoder": {}}
-    for key, value in state.items():
-        for name in groups:
-            prefix = name + "."
-            if key.startswith(prefix):
-                groups[name][key[len(prefix) :]] = value
+    parts = {"ema_model": ("voice model", model.ema_model)}
+    if hasattr(model, "vocoder"):
+        parts["vocoder"] = ("vocoder", model.vocoder)
+    slots = {name: module.state_dict(keep_vars=True) for name, (_, module) in parts.items()}
+    present = {name: 0 for name in parts}
+    copied = {name: 0 for name in parts}
+    with torch.no_grad(), safe_open(path, framework="pt", device="cpu") as weights:
+        for key in weights.keys():
+            for name in parts:
+                prefix = name + "."
+                if not key.startswith(prefix):
+                    continue
+                present[name] += 1
+                inner = key[len(prefix) :]
+                slot = slots[name].get(inner)
+                if slot is None and inner.startswith("_orig_mod."):
+                    slot = slots[name].get(inner[len("_orig_mod.") :])
+                if slot is not None:
+                    slot.copy_(weights.get_tensor(key))
+                    copied[name] += 1
                 break
-    if groups["ema_model"]:
-        apply_state(model.ema_model, groups["ema_model"], "voice model")
-    if groups["vocoder"] and hasattr(model, "vocoder"):
-        apply_state(model.vocoder, groups["vocoder"], "vocoder")
-
-
-def apply_state(module, state: dict, label: str) -> None:
-    current = module.state_dict()
-    sample = list(state)[:8]
-    if current and sample and not any(key in current for key in sample):
-        stripped = {
-            key[len("_orig_mod.") :] if key.startswith("_orig_mod.") else key: value
-            for key, value in state.items()
-        }
-        if any(key in current for key in list(stripped)[:8]):
-            state = stripped
-    missing, _unexpected = module.load_state_dict(state, strict=False)
-    log(f"loaded {label}: {len(state)} tensors, {len(missing)} missing")
-    if current and len(missing) >= len(current):
-        raise RuntimeError(f"The {label} weights on this Mac do not match the voice engine.")
+    for name, (label, _) in parts.items():
+        if not present[name]:
+            continue
+        missing = len(slots[name]) - copied[name]
+        log(f"loaded {label}: {copied[name]} tensors, {missing} missing")
+        if slots[name] and not copied[name]:
+            raise RuntimeError(f"The {label} weights on this Mac do not match the voice engine.")
 
 
 def load_model(model_dir: str, requested: str) -> str:
@@ -313,6 +318,8 @@ def load_model(model_dir: str, requested: str) -> str:
         return DEVICE
     if MODEL is not None:
         release_model()
+    if ASR is not None and keep_one_model():
+        release_asr()
     REQUESTED = requested
     MODEL_DIR = model_dir
     device = choose_device(REQUESTED)
@@ -322,22 +329,59 @@ def load_model(model_dir: str, requested: str) -> str:
         trust_remote_code=True,
         local_files_only=True,
     )
-    load_local_weights(model, model_dir)
     if device != "cpu":
         try:
             model = model.to(device)
         except Exception as exc:
             log(f"warning: could not move the model to {device}: {exc}")
             device = "cpu"
+    load_local_weights(model, model_dir)
     MODEL = model
     DEVICE = device
+    trim_memory()
     return device
 
 
-def release_model() -> None:
-    global MODEL, DEVICE
-    MODEL = None
-    DEVICE = "cpu"
+def total_memory_gb() -> float:
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = MemoryStatus()
+            status.dwLength = ctypes.sizeof(status)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+            return status.ullTotalPhys / 2**30
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+    except Exception:
+        return 16.0
+
+
+def keep_one_model() -> bool:
+    """The voice model (~3 GB) and the dictation model (~1 GB) rarely run at
+    the same moment. On a computer with 12 GB of memory or less, keep only the
+    one in use; reloading the other takes a few seconds. KURAL_ONE_MODEL=1/0
+    forces the choice."""
+    forced = os.environ.get("KURAL_ONE_MODEL", "")
+    if forced in ("0", "1"):
+        return forced == "1"
+    return total_memory_gb() <= 12
+
+
+def trim_memory() -> None:
+    """Hand freed memory back to the system, not just to Python's pools."""
     gc.collect()
     try:
         import torch
@@ -348,6 +392,20 @@ def release_model() -> None:
             torch.cuda.empty_cache()
     except Exception as exc:
         log(f"warning: could not empty the device cache: {exc}")
+    if sys.platform == "darwin":
+        try:
+            import ctypes
+
+            ctypes.CDLL("/usr/lib/libSystem.dylib").malloc_zone_pressure_relief(None, 0)
+        except Exception:
+            pass
+
+
+def release_model() -> None:
+    global MODEL, DEVICE
+    MODEL = None
+    DEVICE = "cpu"
+    trim_memory()
 
 
 def as_audio(result):
@@ -453,7 +511,14 @@ def _indicf5_hooks():
     return config, module_globals
 
 
-def run_inference(
+def run_inference(*args, **kwargs):
+    import torch
+
+    with torch.inference_mode():
+        return _run_inference(*args, **kwargs)
+
+
+def _run_inference(
     text: str,
     ref_audio_path: str,
     ref_text: str,
@@ -548,6 +613,8 @@ def synthesize(message: dict) -> dict:
     post_gain = float(message.get("post_gain", 1.0) or 1.0)
     if not text or not ref_audio or not output_path:
         raise RuntimeError("The speech request was missing text or a reference clip.")
+    if MODEL is None and MODEL_DIR:
+        load_model(MODEL_DIR, REQUESTED)
     try:
         raw, speed_in_model = run_inference(text, ref_audio, ref_text, speed, cfg_strength)
         audio = as_audio(raw)
@@ -602,6 +669,8 @@ def load_asr(model_dir: str):
     import torch
     from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
+    if MODEL is not None and keep_one_model():
+        release_model()
     device = choose_device(REQUESTED if REQUESTED else "auto")
     dtype = torch.float16 if device in {"cuda", "mps"} else torch.float32
     processor = WhisperProcessor.from_pretrained(model_dir, local_files_only=True)
@@ -617,14 +686,18 @@ def load_asr(model_dir: str):
     model.eval()
     ASR = (processor, model, device, dtype)
     ASR_DIR = model_dir
+    trim_memory()
     log(f"dictation model ready on {device}")
     return ASR
 
 
 def release_asr() -> None:
     global ASR, ASR_DIR
+    had = ASR is not None
     ASR = None
     ASR_DIR = ""
+    if had:
+        trim_memory()
 
 
 def read_mono_16k(path: str):
