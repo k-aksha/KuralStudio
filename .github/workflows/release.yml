@@ -1,5 +1,5 @@
-# Builds the installers and attaches them to a GitHub release, under the exact
-# names the website's download buttons expect (see config.js in the website repo).
+# Builds the installers and attaches them to a GitHub release, always under the
+# same file names, so releases/latest/download/<name> links keep working.
 # Run it from the Actions tab: choose the release tag and which platforms to build.
 name: Build installers
 

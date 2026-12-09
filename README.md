@@ -4,7 +4,7 @@ Expressive narration in your own voice, in Tamil, Hindi, Kannada, Malayalam and
 Telugu. Everything runs on your own computer: no account, no upload, works offline
 after a one-time setup.
 
-**Download:** https://kuralstudio.uxindian.com · [Releases](https://github.com/k-aksha/KuralStudio/releases)
+**Download:** [Releases](https://github.com/k-aksha/KuralStudio/releases)
 
 - **Your own voice:** record 5–15 seconds of clean speech and every line is spoken in that voice.
 - **Direct the performance:** mark phrases warm, excited, calm or urgent; drop in beats, breaths and pauses.
