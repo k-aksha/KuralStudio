@@ -231,7 +231,7 @@ export const useAppStore = create<StudioState>((set, get) => ({
   clearCompare: () => set({ compareA: null, compareB: null }),
   agree: async () => {
     if (!isTauri()) {
-      set({ settings: { ...fallbackSettings, consentAccepted: true } });
+      set({ settings: { ...(get().settings ?? fallbackSettings), consentAccepted: true } });
       return;
     }
     await acceptConsent();

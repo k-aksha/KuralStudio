@@ -14,7 +14,6 @@ import { AddVoiceModal } from "./components/AddVoiceModal";
 import { AudioPlayer } from "./components/AudioPlayer";
 import { BootSplash } from "./components/BootSplash";
 import { ComparePanel } from "./components/ComparePanel";
-import { ConsentModal } from "./components/ConsentModal";
 import { CuePalette } from "./components/CuePalette";
 import { HistoryDrawer } from "./components/HistoryDrawer";
 import { isSetupDone, ModelSetupPanel } from "./components/ModelSetupPanel";
@@ -78,9 +77,12 @@ export default function App() {
   const engineReady = (modelReady && runtimeReady(runtime)) || cloudReady;
   const t = (path: string) => translate(settings?.uiLanguage ?? "en", path);
   const showStudio = consented && (preview || engineReady) && !settingsOpen;
-  // First run: the setup guide stays up until the user finishes it, even after
-  // the voice engine is in, so dictation and "enable a voice" are not missed.
-  const showSetup = consented && !preview && (!engineReady || !setupDone) && !settingsOpen;
+  // First run: the onboarding page (after the splash) stays up until the user
+  // finishes it, even after the voice engine is in, so dictation and "enable a
+  // voice" are not missed. It starts with the consent step.
+  const showSetup =
+    Boolean(settings) &&
+    (!consented || (!preview && (!engineReady || !setupDone) && !settingsOpen));
 
   return (
     <main className="relative flex h-full flex-col overflow-hidden bg-ink text-parchment">
@@ -123,10 +125,8 @@ export default function App() {
           </div>
         </>
       ) : null}
-      {!consented && settings ? <ConsentModal /> : null}
-      {showSetup || modelSetupOpen ? (
+      {showSetup || (modelSetupOpen && consented && !settingsOpen) ? (
         <ModelSetupPanel
-          blocking
           onClose={() => {
             setSetupDone(isSetupDone());
             setModelSetupOpen(false);
