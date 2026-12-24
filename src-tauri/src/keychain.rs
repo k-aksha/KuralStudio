@@ -131,20 +131,25 @@ fn remove(account: &str, label: &str) -> Result<(), AppError> {
     )))
 }
 
-#[cfg(not(target_os = "macos"))]
+// Fails the Windows build if the `windows-native` feature is dropped, because
+// keyring would otherwise swap in its mock store without any error.
+#[cfg(windows)]
+use keyring::windows as _;
+
+#[cfg(windows)]
 fn entry(account: &str, label: &str) -> Result<keyring::Entry, AppError> {
     keyring::Entry::new(SERVICE, account)
         .map_err(|_| AppError::io(format!("Could not open the system keychain for the {label}.")))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn store(account: &str, token: &str, label: &str) -> Result<(), AppError> {
     entry(account, label)?
         .set_password(token)
         .map_err(|_| AppError::io(format!("Could not save the {label} in the system keychain.")))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn read(account: &str, label: &str) -> Result<Option<String>, AppError> {
     match entry(account, label)?.get_password() {
         Ok(token) => {
@@ -158,7 +163,7 @@ fn read(account: &str, label: &str) -> Result<Option<String>, AppError> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn remove(account: &str, label: &str) -> Result<(), AppError> {
     match entry(account, label)?.delete_credential() {
         Ok(()) => Ok(()),
@@ -167,6 +172,25 @@ fn remove(account: &str, label: &str) -> Result<(), AppError> {
             "Could not remove the {label} from the system keychain."
         ))),
     }
+}
+
+// KuralStudio ships for macOS and Windows only. Elsewhere, saving reports an
+// error instead of appearing to work and then losing the secret.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn store(_account: &str, _token: &str, label: &str) -> Result<(), AppError> {
+    Err(AppError::io(format!(
+        "Saving the {label} is not supported on this operating system."
+    )))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn read(_account: &str, _label: &str) -> Result<Option<String>, AppError> {
+    Ok(None)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn remove(_account: &str, _label: &str) -> Result<(), AppError> {
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -180,5 +204,24 @@ fn keychain_failure(prefix: &str, stderr: &[u8], token: &str) -> String {
         prefix.to_string()
     } else {
         format!("{prefix} {detail}")
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use keyring::credential::CredentialPersistence;
+
+    #[test]
+    fn saved_secret_is_visible_to_a_new_entry() {
+        let persistence = keyring::default::default_credential_builder().persistence();
+        assert!(matches!(persistence, CredentialPersistence::UntilDelete));
+
+        // A separate account, so the user's saved keys are never touched.
+        let account = format!("test-{}", uuid::Uuid::new_v4());
+        super::store(&account, "secret", "test secret").unwrap();
+        let saved = super::read(&account, "test secret");
+        super::remove(&account, "test secret").unwrap();
+        assert_eq!(saved.unwrap().as_deref(), Some("secret"));
+        assert_eq!(super::read(&account, "test secret").unwrap(), None);
     }
 }
