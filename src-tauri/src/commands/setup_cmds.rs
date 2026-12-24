@@ -158,8 +158,8 @@ pub async fn install_engine_runtime(
     let cancel = state.begin_runtime_install();
     let _awake = crate::keep_awake::KeepAwake::start();
     // A running engine may hold files open (Windows) and would keep using the
-    // old interpreter; stop it first.
-    let _ = state.engine.shutdown().await;
+    // old interpreter; stop it first. It starts again on its next use.
+    let _ = state.engine.unload().await;
     let script = crate::engine::worker_script(&app);
     let outcome = runtime::install(&app, &state.app_data, &script, repair.unwrap_or(false), &cancel).await;
     state.finish_runtime_install();
